@@ -3,11 +3,11 @@
 import re
 from datetime import datetime
 from decimal import Decimal
-from html import unescape
+from html import escape, unescape
 
 from bs4 import BeautifulSoup
 
-from core.models import normalize_amount, tokens
+from core.models import SHUTDOWN_FIELDS, normalize_amount, tokens
 
 
 def fragment(mid, rank=0):
@@ -303,28 +303,342 @@ def detail(doc):
         yield row
 
 
+EARLIEST, CONFIRMED = SHUTDOWN_FIELDS
+MODEL_CODE = r"(?:\x60|<code\b[^>]*>)([A-Za-z0-9][\w./:-]*)(?:\x60|</code>)"
+MONTHS = "January|February|March|April|May|June|July|August|September|October|November|December"
+SHUTDOWN_DATE = re.compile(
+    rf"(?<![\w-])(?:{MONTHS})\s+(?:\d{{1,2}},\s+)?\d{{4}}\b"
+    r"|(?<![\w-])\d{4}(?:-\d{2}(?:-\d{2})?)?(?![\w-])",
+    re.IGNORECASE,
+)
+NO_SHUTDOWN_DATE = re.compile(
+    r"\b(?:no (?:shutdown )?date (?:has been )?announced|not (?:yet )?announced|tbd)\b",
+    re.IGNORECASE,
+)
+RELEASE_SHUTDOWN = re.compile(
+    r"\b(?:(?:will (?:be )?|(?:was|were|has been) )"
+    r"(?:\[shut\s+down\]\([^)\r\n]+\)|shut\s+down|retired)"
+    r"|(?:shutdown|retirement)(?:\s+date)?\s+(?:was|is)\s+(?:confirmed|rescheduled))"
+    r"\s+(?:(?:on|in|for|to)\s+)?(?:\*\*)?",
+    re.IGNORECASE,
+)
+LINKED_MODEL = rf"(?:\[{MODEL_CODE}\]\([^)\r\n]*\)|{MODEL_CODE})"
+RECOMMENDATIONS = re.compile(
+    rf"(?:^\s*|\b(?:use|switch to|migrate to|update your model string to)\s+)"
+    rf"{LINKED_MODEL}(?:(?:\s*(?:,|<br\s*/?>)\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+){LINKED_MODEL})*",
+    re.IGNORECASE,
+)
+
+
+def announcement_text(raw):
+    return unescape(re.sub(r"<[^>]+>", "", raw)).strip()
+
+
+def add_deprecation(row, key, status, value, evidence):
+    row.setdefault("deprecation", {}).setdefault(key, []).append(
+        (status, value, evidence)
+    )
+
+
+def shutdown_value(raw):
+    match = SHUTDOWN_DATE.search(announcement_text(raw))
+    if not match:
+        return None
+    value = " ".join(match[0].split())
+    for formats, output, precision in (
+        (("%B %d, %Y", "%Y-%m-%d"), "%Y-%m-%d", "day"),
+        (("%B %Y", "%Y-%m"), "%Y-%m", "month"),
+        (("%Y",), "%Y", "year"),
+    ):
+        for fmt in formats:
+            try:
+                parsed = datetime.strptime(value, fmt)
+            except ValueError:
+                continue
+            return {
+                "value": parsed.strftime(output),
+                "precision": precision,
+                "raw": match[0],
+            }
+    return None
+
+
+def release_shutdowns(doc):
+    """Read explicit dates in a single Release notes bullet, scoped to its model IDs."""
+    sections = re.split(r"(?m)^## (.+)\r?\n", doc.text)
+    for title, body in zip(sections[1::2], sections[2::2], strict=True):
+        anchor = re.search(r"{#([\w.-]+)}", title)
+        for block in re.split(r"(?m)^[*-][ \t]+", body)[1:]:
+            claims = list(RELEASE_SHUTDOWN.finditer(block))
+            if len(claims) != 1:
+                continue
+            claim = claims[0]
+            date = SHUTDOWN_DATE.match(block, claim.end())
+            if not date:
+                continue
+            subject = block[: claim.start()].rsplit(". ", 1)[-1]
+            models = list(re.finditer(MODEL_CODE, subject, re.IGNORECASE))
+            if not models and re.match(r"(?:\*\*)?\s*:", block[date.end() :]):
+                # A date followed by a nested list can apply to each listed ID.
+                tail = block[date.end() :]
+                listing = re.match(
+                    r"(?:\*{2})?\s*:\r?\n(?:[ \t]*\r?\n|[ \t]+[-*][ \t]+[^\n]*(?:\n|$))*",
+                    tail,
+                )
+                if listing:
+                    for item in re.finditer(
+                        rf"(?m)^[ \t]+[-*][ \t]+{MODEL_CODE}", listing[0], re.IGNORECASE
+                    ):
+                        yield release_date_row(
+                            doc,
+                            item[1],
+                            date[0],
+                            block[: date.end() + item.end()],
+                            title,
+                            anchor,
+                            claim[0],
+                        )
+                continue
+            for item in models:
+                start = claim.start() - len(subject) + item.start()
+                yield release_date_row(
+                    doc,
+                    item[1],
+                    date[0],
+                    block[start : date.end()],
+                    title,
+                    anchor,
+                    claim[0],
+                )
+
+
+def release_date_row(doc, mid, date, excerpt, title, anchor, claim):
+    row = fragment(mid)
+    value = shutdown_value(date)
+    verified_excerpt = excerpt if len(excerpt.strip()) <= 300 else ""
+    evidence = doc.evidence(
+        verified_excerpt,
+        f"Release notes / {title} / {mid}",
+        anchor[1] if anchor else None,
+    )
+    add_deprecation(row, CONFIRMED, "ok" if value else "parse_failed", value, evidence)
+    if "rescheduled" in claim.lower():
+        row["supersedes_deprecation"] = CONFIRMED
+    return row
+
+
 def deprecations(doc):
     pre = BeautifulSoup(doc.text, "html.parser").select_one("noscript pre")
-    for cells in table_rows(pre.get_text() if pre else doc.text):
-        if len(cells) < 3 or "no shutdown" in cells[2].lower():
-            continue
-        for mid in re.findall(r"`([\w.-]+)`", cells[0]):
-            if not re.search(
-                r"20\d\d|shut down|retired|deprecated", cells[2], re.IGNORECASE
-            ):
-                continue
-            row = fragment(mid, 5)
-            status = (
-                "retired"
-                if re.search("shut down|retired", cells[2], re.IGNORECASE)
-                else "deprecated"
+    source = pre.get_text() if pre else doc.text
+    earliest_note = re.search(
+        r"[^.\r\n]{0,100}earliest\s+possible(?:[^.]{0,100}\.)?", source, re.IGNORECASE
+    )
+    default_key = EARLIEST if earliest_note else None
+    section = "Deprecations"
+    anchor = None
+    retired = False
+
+    def proof(raw, title, mid):
+        # The SPA embeds the Markdown in an HTML-escaped noscript element.
+        variants = (raw, escape(raw, quote=False), escape(raw))
+        exact = next((s for s in variants if s and s in doc.text), "")
+        return doc.evidence(exact, f"{section} / {mid} / {title}", anchor)
+
+    def add_date(row, key, raw, evidence):
+        value = shutdown_value(raw)
+        add_deprecation(row, key, "ok" if value else "parse_failed", value, evidence)
+
+    blocks = re.finditer(
+        r"(?m)^#{2,6}\s+([^\n]+)|<h[2-6]\b([^>]*)>(.*?)</h[2-6]>"
+        r"|<table\b[^>]*>[\s\S]*?</table>",
+        source,
+        re.IGNORECASE,
+    )
+    for block in blocks:
+        if block[1] or block[3]:
+            title = announcement_text(block[1] or block[3])
+            anchor_match = re.search(
+                r'{#([\w.-]+)}|\bid="([\w.-]+)"', title + (block[2] or "")
             )
-            text = cells[2] if cells[2] in doc.text else mid
-            put(row, "lifecycle", status, doc.evidence(text, "Shutdown date / " + mid))
-            yield row
-    for match in re.finditer(r"`([\w.-]+)` is \[deprecated\]", doc.text):
+            anchor = (anchor_match[1] or anchor_match[2]) if anchor_match else None
+            section = title.split(" {#")[0]
+            retired = section.lower() in {
+                "deprecated models",
+                "deprecated agents",
+                "shut-down models",
+            }
+            continue
+        rows = table_rows(block[0])
+        headers = [announcement_text(cell).lower() for cell in next(rows, [])]
+        columns = {
+            name: i
+            for i, name in enumerate(headers)
+            if "shutdown" in name or "replacement" in name
+        }
+        if (
+            not headers
+            or headers[0] not in {"model", "agent", "model id"}
+            or not columns
+        ):
+            continue
+        for cells in rows:
+            if not cells:
+                continue
+            replacement_text = " ".join(
+                announcement_text(cells[i])
+                for name, i in columns.items()
+                if "replacement" in name and i < len(cells)
+            )
+            routing = re.search(
+                r"\bautomatically\s+(?:rout|rerout)\w*\b",
+                replacement_text,
+                re.IGNORECASE,
+            )
+            for mid in re.findall(MODEL_CODE, cells[0], re.IGNORECASE):
+                row = fragment(mid, 5)
+                for header, index in columns.items():
+                    if index >= len(cells):
+                        continue
+                    raw = cells[index]
+                    evidence = proof(raw, header, mid)
+                    plain = announcement_text(raw)
+                    if "replacement" in header:
+                        if not plain:
+                            add_deprecation(
+                                row,
+                                "replacement_models",
+                                "not_published",
+                                None,
+                                proof(cells[0], header + " (empty cell)", mid),
+                            )
+                            continue
+                        if re.match(
+                            r"(?:none|n/a|not announced)(?:\s*\(|$)",
+                            plain,
+                            re.IGNORECASE,
+                        ):
+                            add_deprecation(
+                                row,
+                                "replacement_models",
+                                "not_published",
+                                None,
+                                evidence,
+                            )
+                            continue
+                        # A recommendation starts the cell or uses explicit migration language.
+                        recommended = {}
+                        for suggestion in RECOMMENDATIONS.finditer(raw):
+                            for model in re.findall(
+                                MODEL_CODE, suggestion[0], re.IGNORECASE
+                            ):
+                                recommended.setdefault(model, suggestion[0])
+                        recommended.pop(mid, None)
+                        if recommended:
+                            values = sorted(recommended)
+                            add_deprecation(
+                                row,
+                                "replacement_models",
+                                "ok",
+                                {"values": values},
+                                [
+                                    {
+                                        "model_id": model,
+                                        "evidence": proof(
+                                            recommended[model].strip(), header, mid
+                                        ),
+                                    }
+                                    for model in values
+                                ],
+                            )
+                        elif plain and not re.search(
+                            r"\b(?:route[sd]?|rerout\w*)\b", plain, re.IGNORECASE
+                        ):
+                            add_deprecation(
+                                row, "replacement_models", "parse_failed", None, None
+                            )
+                        continue
+                    if NO_SHUTDOWN_DATE.search(plain):
+                        keys = (
+                            (EARLIEST,)
+                            if "earliest" in header
+                            else (CONFIRMED,)
+                            if "confirmed" in header
+                            else SHUTDOWN_FIELDS
+                        )
+                        for key in keys:
+                            add_deprecation(row, key, "not_published", None, evidence)
+                        continue
+                    if not plain or plain.lower() in {"n/a", "—", "-"}:
+                        continue
+                    key = default_key
+                    if "earliest" in header or re.search(
+                        r"earliest|no earlier than", plain, re.IGNORECASE
+                    ):
+                        key = EARLIEST
+                    elif not re.search(
+                        r"\b(?:tentative|unconfirmed|not (?:yet )?confirmed)\b",
+                        f"{header} {plain}",
+                        re.IGNORECASE,
+                    ) and (
+                        "confirmed" in header
+                        or (retired and not routing)
+                        or re.search(
+                            r"\bconfirmed\b|(?:^|(?:will be|was|were|has been)\s+)shut down\b",
+                            plain,
+                            re.IGNORECASE,
+                        )
+                    ):
+                        key = CONFIRMED
+                    if key and not (routing and retired and key == EARLIEST):
+                        add_date(row, key, raw, evidence)
+                        if key == EARLIEST and earliest_note and shutdown_value(raw):
+                            add_deprecation(
+                                row,
+                                CONFIRMED,
+                                "not_published",
+                                None,
+                                proof(
+                                    earliest_note[0],
+                                    "Table gives earliest possible dates",
+                                    mid,
+                                ),
+                            )
+                    if shutdown_value(raw) or re.search(
+                        r"shut down|retired|deprecated", plain, re.IGNORECASE
+                    ):
+                        put(
+                            row,
+                            "lifecycle",
+                            "retired" if retired and not routing else "deprecated",
+                            evidence,
+                        )
+                yield row
+
+    section, anchor = "Deprecation notices", None
+    statement = re.compile(
+        rf"{MODEL_CODE}\s+(?:(?:endpoint|model)\s+)?"
+        r"(?:(?:will be|was|were|has been)\s+(?:shut down|retired)\s+on"
+        r"|(?:shutdown|retirement)(?:\s+date)?\s+(?:was|is)\s+(?:confirmed|rescheduled)\s+(?:for|to))"
+        r"\s+([^\r\n<]+)",
+        re.IGNORECASE,
+    )
+    for match in statement.finditer(source):
+        date = SHUTDOWN_DATE.match(match[2])
         row = fragment(match[1], 6)
-        put(row, "lifecycle", "deprecated", doc.evidence(match[0], "Deprecations"))
+        if not date:
+            add_deprecation(row, CONFIRMED, "parse_failed", None, None)
+            yield row
+            continue
+        excerpt = source[match.start() : match.start(2) + date.end()]
+        add_date(
+            row, CONFIRMED, date[0], proof(excerpt, "Confirmed shutdown date", match[1])
+        )
+        if "rescheduled" in excerpt.lower():
+            row["supersedes_deprecation"] = CONFIRMED
+        yield row
+    for match in re.finditer(r"\x60([\w.-]+)\x60 is \[deprecated\]", source):
+        row = fragment(match[1], 6)
+        put(row, "lifecycle", "deprecated", proof(match[0], "Deprecated", match[1]))
         yield row
 
 
@@ -493,5 +807,6 @@ def parse(source_id, raw_document):
             "pricing": pricing,
             "thinking": thinking,
             "deprecations": deprecations,
+            "release_notes": release_shutdowns,
         }[source_id](raw_document)
     )

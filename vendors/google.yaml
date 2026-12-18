@@ -23,7 +23,11 @@ sources:
   - id: deprecations
     url: https://aistudio.google.com/docs/deprecations
     method: http_html
-    provides: [lifecycle]
+    provides: [lifecycle, earliest_shutdown_date, confirmed_shutdown_date, replacement_models]
+  - id: release_notes
+    url: https://aistudio.google.com/docs/changelog.md
+    method: http_markdown
+    provides: [confirmed_shutdown_date]
   - id: detail
     url: https://aistudio.google.com/docs/models/{slug}.md
     method: http_markdown

@@ -75,6 +75,9 @@ const names = {
   display_name: "ชื่อโมเดล",
   category: "ประเภท",
   lifecycle: "สถานะรุ่น",
+  earliest_shutdown_date: "วันที่อาจปิดเร็วที่สุด",
+  confirmed_shutdown_date: "วันปิดที่ยืนยันแล้ว",
+  replacement_models: "รุ่นทดแทน",
   context_window: "Context",
   max_input_tokens: "Max input",
   max_output_tokens: "Max output",
@@ -126,6 +129,7 @@ const names = {
   messages: "ผลตรวจโดยละเอียด",
   price_scope: "ขอบเขตราคา"
 };
+const deprecationFields = ["earliest_shutdown_date", "confirmed_shutdown_date", "replacement_models"];
 
 function link(value, e, vendor) {
   if (!e || !e.source_url) return esc(value);
@@ -155,6 +159,32 @@ function cell(value, e, display = value, html = null) {
     display,
     html
   }
+}
+
+function deprecationCell(field, value, evidence, vendor) {
+  if (!value) return cell(null, null, null, muted("ไม่มีข้อมูลในรอบนี้"));
+  if (value.status === "conflict") {
+    const choices = value.choices.map(choice => deprecationCell(field,
+      {...choice.value, status: "ok"}, choice.evidence, vendor));
+    return {
+      ...cell(choices.map(choice => choice.value).join(" | "), null, null,
+        muted(value.status) + "<br>" + choices.map(choice => choice.html).join("<br>")),
+      sources: choices.flatMap(choice => choice.sources || [choice.e]).filter(Boolean)
+    };
+  }
+  if (value.status !== "ok") {
+    const text = label(value.status);
+    return cell(value.status, evidence, text, evidence ? link(text, evidence, vendor) : muted(value.status));
+  }
+  if (field === "replacement_models") {
+    const sources = evidence || [];
+    const refs = value.values.map(id => link(id, sources.find(item => item.model_id === id)?.evidence, vendor));
+    return {
+      ...cell(value.values.join(", "), null, null, refs.join(", ")),
+      sources: sources.map(item => item.evidence)
+    };
+  }
+  return cell(value.value, evidence, value.value, link(value.value, evidence, vendor));
 }
 
 function explain(messages) {
@@ -228,7 +258,7 @@ function saveCSV(table) {
     [...keys, ...provenance].join(",")
   ];
   for (const row of table.rows) {
-    const sources = Object.values(row.cells).map(c => c.e).filter(Boolean);
+    const sources = Object.values(row.cells).flatMap(c => c.sources || [c.e]).filter(Boolean);
     const unique = k => [...new Set(sources.map(e => e[k]).filter(Boolean))].join(" | ");
     const values = keys.map(k => {
       const v = row.cells[k]?.value;
@@ -423,6 +453,11 @@ function detailPage() {
   const entries = ["model_id", "display_name", "aliases", "category", "lifecycle", "context_window",
     "max_input_tokens", "max_output_tokens", "knowledge_cutoff", "reasoning"
   ].map(k => [names[k], field(m, k)]);
+  if (m.vendor === "google" || deprecationFields.some(k => m[k])) {
+    for (const key of deprecationFields) {
+      entries.push([names[key], deprecationCell(key, m[key], m.provenance[key], m.vendor)]);
+    }
+  }
   if (m.reasoning.status === "ok") entries.push(["Thinking control", cell(m.reasoning.control, m.provenance
     .reasoning)]);
   if (m.reasoning.budget_range) entries.push(["Thinking budget", cell(txt(m.reasoning.budget_range), m
@@ -472,12 +507,19 @@ function changesPage() {
   const keys = ["model_id", "vendor", "change", "field", "old_value", "new_value", "change_pct", "validation",
     "run_id"
   ];
+  const rows = db.changes.filter(r => matches(r, ["vendor", "run_id", "change"])).map(r => {
+    if (!deprecationFields.includes(r.field)) return rowOf(r, keys, {
+      old_value:r.old_evidence || (r.new_value==null?r.evidence:null), new_value: r.new_value==null?null:r.new_evidence || r.evidence
+    });
+    const row = rowOf(r, keys);
+    row.cells.field = cell(r.field, null, names[r.field]);
+    row.cells.old_value = deprecationCell(r.field, r.old_value, r.old_evidence, r.vendor);
+    row.cells.new_value = deprecationCell(r.field, r.new_value, r.new_evidence, r.vendor);
+    return row;
+  });
   return filterBar(select("run_id", "ทุกรอบ", db.runs.map(r => r.run_id)) + select("change",
       "ทุกการเปลี่ยนแปลง", db.changes.map(r => r.change))) +
-    table("changes", "รายการที่เปลี่ยน", keys, db.changes.filter(r => matches(r, ["vendor", "run_id",
-      "change"])).map(r => rowOf(r, keys, {
-      old_value:r.old_evidence || (r.new_value==null?r.evidence:null), new_value: r.new_value==null?null:r.new_evidence || r.evidence
-    })))
+    table("changes", "รายการที่เปลี่ยน", keys, rows);
 }
 
 function runsPage() {

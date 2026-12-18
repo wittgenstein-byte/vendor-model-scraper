@@ -3,7 +3,18 @@ import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from .models import FIELDS, META, active, canonical, grade, identity, percent
+from .models import (
+    DEPRECATION_FIELDS,
+    FIELDS,
+    META,
+    active,
+    canonical,
+    grade,
+    identity,
+    percent,
+)
+
+PUBLISHED = {"ok", "conflict", "not_published"}
 
 
 def latest(db, vendor):
@@ -28,6 +39,37 @@ def broken(models, count):
     text = [m for m in models if m["category"] == "text"]
     components = {p["component"] for m in text for p in m["prices"]}
     return bool(text and not {"input", "output"} <= components)
+
+
+def comparable_deprecation(value):
+    if not value:
+        return None
+    if value.get("status") == "conflict":
+        return sorted(
+            canonical(comparable_deprecation(c["value"])) for c in value["choices"]
+        )
+    return value.get("value", value.get("values"))
+
+
+def deprecation_evidence(model, key):
+    field = model.get(key) or {}
+    if field.get("status") == "conflict":
+        return [c["evidence"] for c in field["choices"]]
+    return model["provenance"].get(key)
+
+
+def last_published(db, vendor, mid, key, prior):
+    if prior.get(key, {}).get("status") in PUBLISHED:
+        return prior
+    row = db.execute(
+        """SELECT s.model FROM snapshots s JOIN runs r
+           ON s.run_id=r.run_id AND s.vendor=r.vendor
+           WHERE s.vendor=? AND s.model_id=? AND r.status='success'
+             AND json_extract(s.model, ?) IN ('ok', 'conflict', 'not_published')
+           ORDER BY r.started DESC, r.rowid DESC LIMIT 1""",
+        (vendor, mid, f"$.{key}.status"),
+    ).fetchone()
+    return json.loads(row[0]) if row else {}
 
 
 def save(db, run, vendor, models, previous, at):
@@ -68,6 +110,15 @@ def save(db, run, vendor, models, previous, at):
                 (model or prior)["provenance"]["model_id"],
             )
         else:
+            if (
+                model.get("earliest_shutdown_date", {}).get("status")
+                == "source_unavailable"
+                and prior["lifecycle"] in {"deprecated", "retired"}
+                and model["lifecycle"] not in {"deprecated", "retired"}
+            ):
+                model["lifecycle"] = prior["lifecycle"]
+                if "lifecycle" in prior["provenance"]:
+                    model["provenance"]["lifecycle"] = prior["provenance"]["lifecycle"]
             for field in (*META, *FIELDS):
                 if prior[field] != model[field]:
                     change(
@@ -80,6 +131,39 @@ def save(db, run, vendor, models, previous, at):
                         model[field],
                         model["provenance"].get(field),
                         old_evidence=prior["provenance"].get(field),
+                    )
+            for field in DEPRECATION_FIELDS:
+                after = model.get(field)
+                if not after:
+                    continue
+                if (
+                    field == "earliest_shutdown_date"
+                    and after["status"] in {"parse_failed", "not_published"}
+                    and model.get("confirmed_shutdown_date", {}).get("status") == "ok"
+                    and not deprecation_evidence(model, field)
+                ):
+                    observed = last_published(db, vendor, mid, field, prior)
+                    if observed.get(field, {}).get("status") == "ok":
+                        model[field] = observed[field]
+                        model["provenance"][field] = deprecation_evidence(
+                            observed, field
+                        )
+                    continue
+                if after["status"] not in PUBLISHED:
+                    continue
+                observed = last_published(db, vendor, mid, field, prior)
+                before = observed.get(field)
+                if comparable_deprecation(before) != comparable_deprecation(after):
+                    change(
+                        mid,
+                        "field_changed",
+                        field,
+                        before,
+                        after,
+                        deprecation_evidence(model, field),
+                        old_evidence=deprecation_evidence(observed, field)
+                        if observed
+                        else None,
                     )
 
     observations = {
@@ -224,6 +308,21 @@ def cleanup(db, root, at, snapshot_days=365, raw_days=90):
                 keep.add(row[key]["raw_sha256"])
     for r in db.execute("SELECT price FROM price_observations WHERE removed=0"):
         keep.add(json.loads(r[0])["evidence"]["raw_sha256"])
+    for row in db.execute(
+        """SELECT info FROM model_changes WHERE json_extract(info, '$.field')
+           IN ('earliest_shutdown_date','confirmed_shutdown_date','replacement_models')"""
+    ):
+        change = json.loads(row[0])
+        keep.update(evidence_hashes(change.get("old_evidence")))
+        keep.update(evidence_hashes(change.get("new_evidence")))
+    for row in db.execute(
+        """SELECT s.model FROM snapshots s JOIN runs r ON r.run_id=s.run_id AND r.vendor=s.vendor
+           WHERE r.run_id=(SELECT run_id FROM runs WHERE vendor=s.vendor AND status='success'
+                           ORDER BY started DESC LIMIT 1)"""
+    ):
+        model = json.loads(row[0])
+        for field in DEPRECATION_FIELDS:
+            keep.update(evidence_hashes(deprecation_evidence(model, field)))
     expired = (dt - timedelta(days=raw_days)).isoformat()
     for r in db.execute(
         "SELECT sha FROM source_fetches WHERE sha IS NOT NULL GROUP BY sha HAVING max(fetched_at)<?",
@@ -236,3 +335,12 @@ def cleanup(db, root, at, snapshot_days=365, raw_days=90):
             and all(c in "0123456789abcdef" for c in sha)
         ):
             (root / "raw" / (sha + ".gz")).unlink(missing_ok=True)
+
+
+def evidence_hashes(evidence):
+    if isinstance(evidence, list):
+        for item in evidence:
+            yield from evidence_hashes(item)
+    elif evidence:
+        proof = evidence.get("evidence", evidence)
+        yield proof["raw_sha256"]

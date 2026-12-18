@@ -15,7 +15,71 @@ FIELDS = (
     "knowledge_cutoff",
     "reasoning",
 )
+SHUTDOWN_FIELDS = ("earliest_shutdown_date", "confirmed_shutdown_date")
+DEPRECATION_FIELDS = (*SHUTDOWN_FIELDS, "replacement_models")
 META = ("display_name", "category", "aliases", "lifecycle")
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
+DATE_FORMATS = {"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}
+
+
+def valid_date(value, precision):
+    try:
+        fmt = DATE_FORMATS[precision]
+        return datetime.strptime(value, fmt).strftime(fmt) == value
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
+def merge_deprecation(key, rows, missing, verified, provenance):
+    choices = {}
+    revisions = {}
+    unpublished = None
+    invalid = False
+    for row in rows:
+        for candidate in row.get("deprecation", {}).get(key, []):
+            status, value, proof = candidate
+            if status == "parse_failed":
+                invalid = True
+                continue
+            if status == "not_published":
+                if verified(proof):
+                    unpublished = proof
+                else:
+                    invalid = True
+                continue
+            if key in SHUTDOWN_FIELDS:
+                valid = valid_date(value["value"], value["precision"]) and verified(
+                    proof
+                )
+                identity = value["value"]
+            else:
+                valid = bool(proof) and all(
+                    MODEL_ID.fullmatch(item["model_id"])
+                    and verified(item["evidence"])
+                    and item["model_id"] in item["evidence"]["excerpt"]
+                    for item in proof
+                )
+                identity = tuple(value["values"])
+            if valid:
+                target = (
+                    revisions if row.get("supersedes_deprecation") == key else choices
+                )
+                target.setdefault(identity, {"value": value, "evidence": proof})
+            else:
+                invalid = True
+    choices = revisions or choices
+    if len(choices) > 1:
+        return {"status": "conflict", "choices": list(choices.values())}
+    if choices and not invalid:
+        choice = next(iter(choices.values()))
+        provenance[key] = choice["evidence"]
+        return {"status": "ok", **choice["value"]}
+    if unpublished and not invalid and key not in missing:
+        provenance[key] = unpublished
+        return {"status": "not_published"}
+    if invalid:
+        return {"status": "parse_failed"}
+    return {"status": "source_unavailable" if key in missing else "parse_failed"}
 
 
 def canonical(value):
@@ -69,7 +133,7 @@ def validate(model, day, issues):
         return ok
 
     check(
-        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model["model_id"]),
+        MODEL_ID.fullmatch(model["model_id"]),
         10,
         "รูปแบบ model ID",
     )
@@ -186,6 +250,12 @@ def merge(config, fragments, failed, root, documents, day):
         by_id[f["model_id"]].append(f)
     cache = {}
     result = []
+    deprecation_fields = dict.fromkeys(
+        key
+        for source in config.get("sources", [])
+        for key in source["provides"]
+        if key in DEPRECATION_FIELDS
+    )
     for mid, rows in by_id.items():
         if not any(r.get("catalog") for r in rows):
             continue
@@ -247,14 +317,15 @@ def merge(config, fragments, failed, root, documents, day):
         for r in rows:
             if r.get("cutoff_error"):
                 issues.append(r["cutoff_error"])
+        unavailable = set(failed.get("*", [])) | set(failed.get(mid, []))
         for key in (*META, *FIELDS):
             if key in FIELDS and m["category"] in ("video", "image"):
                 m[key] = {"status": "not_applicable"}
                 continue
             choices = []
-            missing = set(failed.get("*", [])) | set(failed.get(mid, []))
+            missing = unavailable
             if key == "knowledge_cutoff":
-                missing.update(failed.get(scope, []))
+                missing = unavailable | set(failed.get(scope, []))
             for row in sorted(rows, key=lambda r: -r.get("rank", 0)):
                 if key not in row.get("values", {}):
                     continue
@@ -330,6 +401,11 @@ def merge(config, fragments, failed, root, documents, day):
                     issues.append(f"W {key} {status}")
             elif key in ("display_name", "category"):
                 raise ValueError("V-14 invalid catalog metadata")
+        for key in deprecation_fields:
+            value = merge_deprecation(key, rows, unavailable, verified, m["provenance"])
+            m[key] = value
+            if value["status"] == "conflict":
+                issues.append(f"W {key} ข้อมูลขัดกัน")
         entries = defaultdict(list)
         for row in rows:
             for p in row.get("prices", []):
