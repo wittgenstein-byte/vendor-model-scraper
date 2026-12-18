@@ -12,10 +12,12 @@ def collect(config, fetcher, root, day, report):
     fragments = []
     documents = set()
     failed = defaultdict(set)
+    failures = defaultdict(list)
     required_failure = False
     seen = set()
     while queue:
         (sid, url), ids = next(iter(queue.items()))
+        ids = list(dict.fromkeys(ids))
         del queue[(sid, url)]
         seen.add((sid, url))
         source = sources[sid]
@@ -34,21 +36,17 @@ def collect(config, fetcher, root, day, report):
             )
             for mid in ids or ["*"]:
                 failed[mid].update(source["provides"])
+                failures[mid].append(
+                    {"source": sid, "fields": source["provides"], "reason": str(exc)}
+                )
             if source.get("required"):
                 required_failure = True
                 break
             continue
         documents.add((doc.sha, doc.url, doc.at, doc.method))
         rows = adapter.parse(sid, doc)
-        if "knowledge_cutoff" in source["provides"]:
-            for row in rows:
-                row["checked_source"] = {
-                    "source": sid,
-                    "url": doc.url,
-                    "fetched_at": doc.at,
-                    "sha": doc.sha,
-                    "locator": " / ".join(source["provides"]),
-                }
+        for row in rows:
+            row["source"] = sid
         if source.get("required") and not rows:
             return "adapter_broken", []
         if (
@@ -67,4 +65,4 @@ def collect(config, fetcher, root, day, report):
                     queue.setdefault((target, link), []).append(row["model_id"])
     if required_failure:
         return "source_unavailable", []
-    return "success", merge(config, fragments, failed, root, documents, day)
+    return "success", merge(config, fragments, failed, root, documents, day, failures)

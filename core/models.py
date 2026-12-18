@@ -30,6 +30,111 @@ def valid_date(value, precision):
         return False
 
 
+def valid_cutoff_date(item, day):
+    value = item.get("value")
+    return valid_date(value, item.get("precision")) and "2020" <= value <= day
+
+
+def merge_cutoff(model, rows, missing, failures, verified, day, issues, configured):
+    key = "knowledge_cutoff"
+    choices = {}
+    invalid = False
+    checks = []
+    for row in rows:
+        review = row.get("reviews", {}).get(key)
+        if review:
+            proof = review.get("evidence")
+            if verified(proof):
+                checks.append({**review, "source": row["source"]})
+            else:
+                invalid = True
+            if review["status"] == "invalid":
+                invalid = True
+                issues.append(review.get("issue", "V-14 ตรวจสอบข้อมูลไม่ได้"))
+        value = row.get("values", {}).get(key)
+        candidates = row.get("cutoff_candidates")
+        if candidates is None:
+            candidates = [
+                (item, row.get("proof", {}).get(key))
+                for item in (value or {}).get("values", [])
+            ]
+        for item, proof in candidates:
+            date_ok = valid_cutoff_date(item, day)
+            if not date_ok:
+                issues.append("V-08 วันที่ cutoff ไม่ถูกต้อง")
+            if verified(proof) and date_ok:
+                identity = (item["kind"], item["value"], item["precision"])
+                choices.setdefault(
+                    identity, {"value": {"values": [item]}, "evidence": proof}
+                )
+            else:
+                invalid = True
+
+    model["cutoff_checks"] = [
+        {
+            "source": check["source"],
+            "url": check["evidence"]["source_url"],
+            "sha": check["evidence"]["raw_sha256"],
+            "fetched_at": check["evidence"]["fetched_at"],
+            "locator": check["evidence"]["locator"],
+            "reason": check.get("reason"),
+            "evidence": check["evidence"],
+        }
+        for check in checks
+    ]
+    if not invalid and choices:
+        if len({kind for kind, _, _ in choices}) != len(choices):
+            issues.append(f"W {key} ข้อมูลขัดกัน")
+            return {"status": "conflict", "choices": list(choices.values())}
+        values = [choice["value"]["values"][0] for choice in choices.values()]
+        proofs = [choice["evidence"] for choice in choices.values()]
+        model["provenance"][key] = proofs[0]
+        if len(proofs) > 1:
+            model["provenance"]["cutoff_by_kind"] = dict(
+                zip((item["kind"] for item in values), proofs, strict=True)
+            )
+        return {"status": "ok", "values": values}
+
+    reviewed = {check["source"] for check in checks if check["status"] == "checked"}
+    unpublished = [
+        check
+        for check in checks
+        if check["status"] == "not_published"
+        and set(check.get("requires", ())) <= reviewed
+    ]
+    if invalid:
+        status = "parse_failed"
+        reasons = [check["reason"] for check in checks if check["status"] == "invalid"]
+    elif key in missing:
+        status = "source_unavailable"
+        reasons = [
+            f"{failure['source']} · {failure['reason']}"
+            for failure in failures
+            if key in failure["fields"]
+        ]
+    elif (
+        unpublished
+        or configured
+        or any(key in row.get("unpublished", ()) for row in rows)
+    ):
+        status = "not_published"
+        reasons = [check["reason"] for check in unpublished]
+    else:
+        status = "parse_failed"
+        reasons = [check["reason"] for check in checks if check.get("reason")]
+    model["cutoff_reason"] = (
+        " · ".join(dict.fromkeys(reasons))
+        or {
+            "source_unavailable": "เข้าถึงเอกสารที่ต้องใช้ไม่ได้ ตรวจสาเหตุในหน้าสถานะการทำงาน",
+            "not_published": "ตรวจแหล่งข้อมูลแล้ว ไม่พบการประกาศสำหรับรุ่นนี้",
+            "parse_failed": "ยังยืนยันวันที่หรือหลักฐานจากเอกสารของรุ่นนี้ไม่ได้",
+        }[status]
+    )
+    if status != "not_published":
+        issues.append(f"W {key} {status}")
+    return {"status": status}
+
+
 def merge_deprecation(key, rows, missing, verified, provenance):
     choices = {}
     revisions = {}
@@ -148,19 +253,7 @@ def validate(model, day, issues):
             "จำนวน token เกิน context",
         )
     for cutoff in model["knowledge_cutoff"].get("values", []):
-        fmt = {"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}.get(
-            cutoff.get("precision")
-        )
-        try:
-            value = cutoff["value"]
-            valid = bool(
-                fmt
-                and datetime.strptime(value, fmt).strftime(fmt) == value
-                and "2020" <= value <= day
-            )
-        except (TypeError, ValueError, KeyError):
-            valid = False
-        if not check(valid, 8, "วันที่ cutoff ไม่ถูกต้อง"):
+        if not check(valid_cutoff_date(cutoff, day), 8, "วันที่ cutoff ไม่ถูกต้อง"):
             model["knowledge_cutoff"] = {"status": "parse_failed"}
             model["provenance"].pop("knowledge_cutoff", None)
             model["cutoff_reason"] = "วันที่ไม่ผ่าน V-08"
@@ -243,12 +336,13 @@ def grade(m):
     )
 
 
-def merge(config, fragments, failed, root, documents, day):
+def merge(config, fragments, failed, root, documents, day, failures=None):
     """Only catalog rows create models. A fragment never gives a parser write access."""
     by_id = defaultdict(list)
     for f in fragments:
         by_id[f["model_id"]].append(f)
     cache = {}
+    failures = failures or {}
     result = []
     deprecation_fields = dict.fromkeys(
         key
@@ -306,41 +400,29 @@ def merge(config, fragments, failed, root, documents, day):
         if not verified(meta.get("proof", {}).get("model_id")):
             raise ValueError("V-14 invalid model ID provenance")
         m["provenance"]["model_id"] = meta["proof"]["model_id"]
-        scope = meta.get("scope_parent", mid)
-        related = by_id[scope]
-        m["cutoff_checks"] = [
-            r["checked_source"] for r in related if "checked_source" in r
-        ]
-        reviewed = any(r.get("reviewed_detail") for r in rows) and any(
-            r.get("reviewed_card") for r in related
-        )
-        for r in rows:
-            if r.get("cutoff_error"):
-                issues.append(r["cutoff_error"])
         unavailable = set(failed.get("*", [])) | set(failed.get(mid, []))
+        ranked = sorted(rows, key=lambda r: -r.get("rank", 0))
         for key in (*META, *FIELDS):
             if key in FIELDS and m["category"] in ("video", "image"):
                 m[key] = {"status": "not_applicable"}
                 continue
-            choices = []
-            missing = unavailable
             if key == "knowledge_cutoff":
-                missing = unavailable | set(failed.get(scope, []))
-            for row in sorted(rows, key=lambda r: -r.get("rank", 0)):
+                m[key] = merge_cutoff(
+                    m,
+                    ranked,
+                    unavailable,
+                    [*failures.get("*", ()), *failures.get(mid, ())],
+                    verified,
+                    day,
+                    issues,
+                    key in config.get("not_published", ()),
+                )
+                continue
+            choices = []
+            for row in ranked:
                 if key not in row.get("values", {}):
                     continue
                 value = row["values"][key]
-                if key == "knowledge_cutoff" and row.get("cutoff_candidates"):
-                    for item, proof in row["cutoff_candidates"]:
-                        if verified(proof) and not any(
-                            c["value"]["values"][0]["value"] == item["value"]
-                            and c["value"]["values"][0]["kind"] == item["kind"]
-                            for c in choices
-                        ):
-                            choices.append(
-                                {"value": {"values": [item]}, "evidence": proof}
-                            )
-                    continue
                 e = row.get("proof", {}).get(key)
                 if verified(e) and value not in [c["value"] for c in choices]:
                     choices.append({"value": value, "evidence": e})
@@ -349,19 +431,6 @@ def merge(config, fragments, failed, root, documents, day):
                 m["provenance"][key] = best["evidence"]
                 if key in META:
                     m[key] = best["value"]
-                elif (
-                    key == "knowledge_cutoff"
-                    and len(choices) > 1
-                    and len({c["value"]["values"][0]["kind"] for c in choices})
-                    == len(choices)
-                ):
-                    m[key] = {
-                        "status": "ok",
-                        "values": [c["value"]["values"][0] for c in choices],
-                    }
-                    m["provenance"]["cutoff_by_kind"] = {
-                        c["value"]["values"][0]["kind"]: c["evidence"] for c in choices
-                    }
                 elif len(choices) > 1:
                     m[key] = {"status": "conflict", "choices": choices}
                     issues.append(f"W {key} ข้อมูลขัดกัน")
@@ -369,34 +438,15 @@ def merge(config, fragments, failed, root, documents, day):
                     m[key] = dict(status="ok", **best["value"])
             elif key in FIELDS:
                 status = "parse_failed"
-                if key in missing:
+                if key in unavailable:
                     status = "source_unavailable"
-                elif (
-                    (
-                        key == "knowledge_cutoff"
-                        and reviewed
-                        and not any(r.get("cutoff_error") for r in rows)
-                    )
-                    or key in config.get("not_published", [])
-                    or any(key in r.get("unpublished", []) for r in rows)
+                elif key in config.get("not_published", []) or any(
+                    key in r.get("unpublished", []) for r in rows
                 ):
                     status = "not_published"
                 if any(key in r.get("values", {}) for r in rows):
                     status = "parse_failed"
                 m[key] = {"status": status}
-                if key == "knowledge_cutoff":
-                    m["cutoff_reason"] = {
-                        "source_unavailable": "เข้าถึงเอกสารที่ต้องใช้ไม่ได้ ตรวจสาเหตุในหน้าสถานะการทำงาน",
-                        "not_published": "ตรวจหน้าโมเดลและ Training Dataset แล้ว พบเพียงการอ้างถึงรุ่นฐาน ไม่มีวันที่สำหรับ ID นี้",
-                        "parse_failed": next(
-                            (
-                                r.get("cutoff_error") or r.get("cutoff_reason")
-                                for r in rows
-                                if r.get("cutoff_reason") or r.get("cutoff_error")
-                            ),
-                            "ยังยืนยันวันที่จากเอกสารของรุ่นนี้ไม่ได้",
-                        ),
-                    }[status]
                 if status in ("parse_failed", "source_unavailable"):
                     issues.append(f"W {key} {status}")
             elif key in ("display_name", "category"):

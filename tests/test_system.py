@@ -1,14 +1,15 @@
 import asyncio
 import json
-import shutil
 from copy import deepcopy
 from datetime import datetime
+from threading import Event
 
 import httpx
 import pytest
 import yaml
 
 import adapters
+import web.app
 from core.app import Busy, database, due, exclusive, run
 from core.history import broken, cleanup, latest, save
 from core.models import merge, validate
@@ -234,9 +235,60 @@ def test_catchup(tmp_path):
         pass
 
 
+def test_dashboard_manual_run_lock(tmp_path, monkeypatch):
+    started, released, finished = Event(), Event(), Event()
+
+    def manual(root, vendor, automatic, clock, *, fixture, configs):
+        try:
+            assert root == tmp_path and vendor == "google"
+            assert not automatic and not fixture and "google" in configs
+            started.set()
+            assert released.wait(5)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(web.app, "run", manual)
+
+    async def check():
+        base = "http://127.0.0.1"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(tmp_path, schedule=False)),
+            base_url=base,
+        ) as client:
+            headers = {"origin": base, "x-local-run": "1"}
+            assert (
+                await client.post("/run?vendor=google", headers=headers)
+            ).status_code == 200
+            assert started.wait(2)
+            assert (
+                await client.post("/run?vendor=google", headers=headers)
+            ).status_code == 409
+
+    try:
+        asyncio.run(check())
+    finally:
+        released.set()
+        assert finished.wait(2)
+
+
 def test_isolation_and_extensibility(tmp_path, monkeypatch):
-    cfg = vendors()["google"]
-    fake = {**cfg, "vendor": "example-ai", "display_name": "Demo"}
+    url = "https://docs.example-ai.invalid/reference.txt"
+    fake = {
+        "enabled": True,
+        "vendor": "example-ai",
+        "display_name": "Example AI",
+        "official_domains": ["docs.example-ai.invalid"],
+        "pricing_scope": {"tier": "standard", "region": None},
+        "sources": [
+            {
+                "id": "reference",
+                "url": url,
+                "method": "http_markdown",
+                "provides": ["model_id", "knowledge_cutoff", "prices"],
+                "required": True,
+            }
+        ],
+    }
     sandbox = tmp_path / "extension"
     for folder in ("vendors", "adapters"):
         (sandbox / folder).mkdir(parents=True)
@@ -244,10 +296,48 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
         yaml.safe_dump(fake), encoding="utf-8"
     )
     (sandbox / "adapters/example-ai.py").write_text(
-        "from adapters.google import parse as parse\n", encoding="utf-8"
+        """def parse(source_id, raw_document):
+    assert source_id == "reference"
+    identity, notice, rates = raw_document.text.splitlines()
+    mid, name = identity.split(" | ")
+    proof = raw_document.evidence(identity, "Reference / Identity")
+    rate = raw_document.evidence(rates, "Reference / Rates")
+    return [{
+        "model_id": mid, "catalog": True,
+        "values": {"display_name": name, "category": "text"},
+        "proof": dict.fromkeys(("model_id", "display_name", "category"), proof),
+        "reviews": {"knowledge_cutoff": {
+            "status": "not_published", "reason": notice,
+            "evidence": raw_document.evidence(notice, "Reference / Disclosure"),
+        }},
+        "prices": [
+            {"status": "ok", "component": component, "amount_usd": amount,
+             "currency": "USD", "unit": "per_1m_tokens", "service_tier": "standard",
+             "region": None, "condition": {}, "evidence": rate}
+            for component, amount in zip(("input", "output"), rates.split(" | "))
+        ],
+    }]
+""",
+        encoding="utf-8",
     )
-    shutil.copytree(
-        ROOT / "tests/fixtures/google", sandbox / "tests/fixtures/example-ai"
+    fixture = sandbox / "tests/fixtures/example-ai"
+    fixture.mkdir(parents=True)
+    body = b"aurora-one | Aurora One\nDate withheld in public reference.\n1 | 2\n"
+    (fixture / "reference.txt").write_bytes(body)
+    sha, _, _ = archive(tmp_path, body)
+    (fixture / "manifest.json").write_text(
+        json.dumps(
+            [
+                {
+                    "url": url,
+                    "utc": "2026-12-18T10:00:00+00:00",
+                    "status": 200,
+                    "sha256": sha,
+                    "file": "reference.txt",
+                }
+            ]
+        ),
+        encoding="utf-8",
     )
     monkeypatch.setattr(
         adapters, "__path__", [str(sandbox / "adapters"), *adapters.__path__]
@@ -262,6 +352,11 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
         )
 
     run(tmp_path, configs=cfgs, factory=factory)
+    with database(tmp_path) as db:
+        example = latest(db, "example-ai")[1]["aurora-one"]
+        assert example["knowledge_cutoff"] == {"status": "not_published"}
+        assert example["cutoff_reason"] == "Date withheld in public reference."
+        assert example["cutoff_checks"][0]["source"] == "reference"
 
     def failure(config, root, record):
         f = factory(config, root, record)

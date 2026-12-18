@@ -19,7 +19,7 @@ PUBLISHED = {"ok", "conflict", "not_published"}
 
 def latest(db, vendor):
     row = db.execute(
-        "SELECT * FROM runs WHERE vendor=? AND status='success' ORDER BY started DESC LIMIT 1",
+        "SELECT * FROM runs WHERE vendor=? AND status='success' ORDER BY started DESC, rowid DESC LIMIT 1",
         (vendor,),
     ).fetchone()
     if row is None:
@@ -37,8 +37,40 @@ def broken(models, count):
     if not models or len(models) * 2 < count or any(not m["model_id"] for m in models):
         return True
     text = [m for m in models if m["category"] == "text"]
-    components = {p["component"] for m in text for p in m["prices"]}
-    return bool(text and not {"input", "output"} <= components)
+    return bool(
+        text
+        and not any(
+            {"input", "output"}
+            <= {p["component"] for p in model["prices"] if p["status"] == "ok"}
+            for model in text
+        )
+    )
+
+
+def comparable_cutoff(field):
+    def values(value):
+        return sorted(
+            (item["kind"], item["value"], item["precision"])
+            for item in value.get("values", ())
+        )
+
+    status = field["status"]
+    if status == "conflict":
+        return status, sorted(values(choice["value"]) for choice in field["choices"])
+    return status, values(field)
+
+
+def cutoff_evidence(model):
+    field = model.get("knowledge_cutoff", {})
+    if field.get("status") == "conflict":
+        return [choice["evidence"] for choice in field["choices"]]
+    provenance = model.get("provenance", {})
+    if provenance.get("cutoff_by_kind"):
+        return [
+            {"kind": kind, "evidence": proof}
+            for kind, proof in provenance["cutoff_by_kind"].items()
+        ]
+    return provenance.get("knowledge_cutoff")
 
 
 def comparable_deprecation(value):
@@ -77,7 +109,17 @@ def save(db, run, vendor, models, previous, at):
     day = at[:10]
     current = {m["model_id"]: m for m in models}
 
-    def change(mid, kind, field, old, new, evidence, pct=None, old_evidence=None):
+    def change(
+        mid,
+        kind,
+        field,
+        old,
+        new,
+        evidence,
+        pct=None,
+        old_evidence=None,
+        previous_observation=None,
+    ):
         data = {
             "run_id": run,
             "vendor": vendor,
@@ -92,6 +134,8 @@ def save(db, run, vendor, models, previous, at):
             "new_evidence": evidence if new is not None else None,
             "validation": current.get(mid, previous.get(mid))["validation"]["result"],
         }
+        if previous_observation:
+            data["previous_observation"] = previous_observation
         db.execute(
             "INSERT INTO model_changes VALUES(?,?,?,?)",
             (run, vendor, mid, canonical(data)),
@@ -120,6 +164,32 @@ def save(db, run, vendor, models, previous, at):
                 if "lifecycle" in prior["provenance"]:
                     model["provenance"]["lifecycle"] = prior["provenance"]["lifecycle"]
             for field in (*META, *FIELDS):
+                if field == "knowledge_cutoff":
+                    before, after = prior[field], model[field]
+                    if comparable_cutoff(before) == comparable_cutoff(after):
+                        continue
+                    previous_observation = None
+                    if (
+                        before["status"] not in PUBLISHED
+                        and after["status"] in PUBLISHED
+                    ):
+                        observed = last_published(db, vendor, mid, field, prior)
+                        if observed:
+                            previous_observation = {
+                                "value": observed[field],
+                                "evidence": cutoff_evidence(observed),
+                            }
+                    change(
+                        mid,
+                        "field_changed",
+                        field,
+                        before,
+                        after,
+                        cutoff_evidence(model),
+                        old_evidence=cutoff_evidence(prior),
+                        previous_observation=previous_observation,
+                    )
+                    continue
                 if prior[field] != model[field]:
                     change(
                         mid,
@@ -297,7 +367,7 @@ def cleanup(db, root, at, snapshot_days=365, raw_days=90):
         """DELETE FROM snapshots WHERE (vendor,run_id) IN (
           SELECT vendor,run_id FROM runs WHERE started<?)
         AND run_id != (SELECT run_id FROM runs r WHERE r.vendor=snapshots.vendor
-          AND r.status='success' ORDER BY started DESC LIMIT 1)""",
+          AND r.status='success' ORDER BY started DESC, rowid DESC LIMIT 1)""",
         (cutoff,),
     )
     keep = set()
@@ -310,17 +380,22 @@ def cleanup(db, root, at, snapshot_days=365, raw_days=90):
         keep.add(json.loads(r[0])["evidence"]["raw_sha256"])
     for row in db.execute(
         """SELECT info FROM model_changes WHERE json_extract(info, '$.field')
-           IN ('earliest_shutdown_date','confirmed_shutdown_date','replacement_models')"""
+           IN ('knowledge_cutoff','earliest_shutdown_date','confirmed_shutdown_date','replacement_models')"""
     ):
         change = json.loads(row[0])
         keep.update(evidence_hashes(change.get("old_evidence")))
         keep.update(evidence_hashes(change.get("new_evidence")))
+        keep.update(
+            evidence_hashes(change.get("previous_observation", {}).get("evidence"))
+        )
     for row in db.execute(
         """SELECT s.model FROM snapshots s JOIN runs r ON r.run_id=s.run_id AND r.vendor=s.vendor
            WHERE r.run_id=(SELECT run_id FROM runs WHERE vendor=s.vendor AND status='success'
-                           ORDER BY started DESC LIMIT 1)"""
+                           ORDER BY started DESC, rowid DESC LIMIT 1)"""
     ):
         model = json.loads(row[0])
+        keep.update(evidence_hashes(cutoff_evidence(model)))
+        keep.update(check["sha"] for check in model.get("cutoff_checks", ()))
         for field in DEPRECATION_FIELDS:
             keep.update(evidence_hashes(deprecation_evidence(model, field)))
     expired = (dt - timedelta(days=raw_days)).isoformat()

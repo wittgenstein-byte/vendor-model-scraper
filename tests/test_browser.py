@@ -70,6 +70,7 @@ def test_local_ui(tmp_path):
             page.wait_for_selector("#query")
             page.evaluate("""() => {
                 const m = db.models[0]
+                m.provenance.model_id.excerpt = "<script>window.excerptExecuted = true</script>"
                 db.models = Array.from({length: 1000}, (_, i) =>
                     ({...m, model_id: "test-" + i, display_name: "<script>alert(1)</script>"}))
                 render()
@@ -77,6 +78,12 @@ def test_local_ui(tmp_path):
             assert page.locator("tbody tr").count() == 50
             assert page.locator("tbody script").count() == 0
             assert "<script>" in page.locator("tbody").inner_text()
+            page.locator("tbody a.ref").first.focus()
+            assert (
+                "<script>window.excerptExecuted = true</script>"
+                in page.locator("#tooltip").inner_text()
+            )
+            assert page.evaluate("() => window.excerptExecuted") is None
             with page.expect_download() as dl:
                 page.evaluate("""() => {
                     const t = tables[0]

@@ -233,17 +233,42 @@ function rowOf(obj, keys, proof = {}) {
 function field(m, k) {
   let v = m[k],
     e = m.provenance[k];
-  if (v?.status && v.status !== "ok") {
-    const reason = k==="knowledge_cutoff" && m.cutoff_reason;
-    return cell(v.status, null, null, reason ? '<span tabindex="0" data-tip="'+esc(reason)+'">'+muted(v.status)+'</span>' : muted(v.status));
+  if (k === "knowledge_cutoff") {
+    const proofs = m.provenance.cutoff_by_kind;
+    const evidence = proofs ? Object.entries(proofs).map(([kind, evidence]) => ({kind, evidence})) : e;
+    return cutoffCell(v, evidence, m.vendor, m.cutoff_reason);
   }
-  if (k === "knowledge_cutoff") return cell(v.values.map(a => a.value).join(", "), e,null,
-    v.values.map(a=>link(a.value,m.provenance.cutoff_by_kind?.[a.kind]||e,m.vendor)).join(", "));
+  if (v?.status && v.status !== "ok") {
+    return cell(v.status, null, null, muted(v.status));
+  }
   if (k === "reasoning") return cell(v.levels.join(", ") + (v.default ? " · " + v.default+" (ค่าเริ่มต้น)" :
     ""), e);
   if (v?.value != null) return cell(v.value, e, (v.approximate ? "≈ " : "") + money(v.value) + (v.by_mode
     ?.long_decode ? " (long decode)" : ""));
   return cell(Array.isArray(v) ? v.join(", ") : v, e)
+}
+
+function cutoffCell(value, evidence, vendor, reason, previous) {
+  if (!value) return cell(null);
+  let entries = [];
+  if (value.status === "ok") {
+    entries = value.values.map(item => ({
+      item, proof: Array.isArray(evidence) ? evidence.find(p => p.kind === item.kind)?.evidence : evidence
+    }));
+  } else if (value.status === "conflict") {
+    entries = value.choices.flatMap(choice => choice.value.values.map(item => ({item, proof: choice.evidence})));
+  }
+  const state = reason ? '<span tabindex="0" data-tip="' + esc(reason) + '">' + muted(value.status) + '</span>' : muted(value.status);
+  const refs = entries.map(({item, proof}) => link(item.value, proof, vendor)).join(" · ");
+  const text = entries.map(({item}) => item.value).join(" | ");
+  const prior = previous && cutoffCell(previous.value, previous.evidence, vendor);
+  const html = (value.status === "ok" ? refs : [state, refs].filter(Boolean).join("<br>")) +
+    (prior ? '<br><small>ค่าล่าสุดที่ยืนยันได้</small> ' + prior.html : "");
+  const csvValue = value.status === "ok" ? text : [value.status, text, prior?.value].filter(Boolean).join(" | ");
+  return {
+    ...cell(csvValue, null, null, html),
+    sources: [...entries.map(({proof}) => proof).filter(Boolean), ...(prior?.sources || [])]
+  };
 }
 
 function saveCSV(table) {
@@ -453,7 +478,7 @@ function detailPage() {
   const entries = ["model_id", "display_name", "aliases", "category", "lifecycle", "context_window",
     "max_input_tokens", "max_output_tokens", "knowledge_cutoff", "reasoning"
   ].map(k => [names[k], field(m, k)]);
-  if (m.vendor === "google" || deprecationFields.some(k => m[k])) {
+  if (deprecationFields.some(k => m[k])) {
     for (const key of deprecationFields) {
       entries.push([names[key], deprecationCell(key, m[key], m.provenance[key], m.vendor)]);
     }
@@ -466,12 +491,15 @@ function detailPage() {
     entries.push([mode, cell(v, m.provenance["max_output_tokens_by_mode." + mode] || m.provenance
       .max_output_tokens, money(v))])
   }
-  for (const k of ["context_window", "max_input_tokens", "max_output_tokens", "reasoning",
-    "knowledge_cutoff"]) {
+  for (const k of ["context_window", "max_input_tokens", "max_output_tokens", "reasoning"]) {
     for (const c of m[k].choices || []) entries.push([names[k] + " · หลักฐาน", cell(txt(c.value), c
       .evidence)])
   }
   const cutoff=m.knowledge_cutoff;
+  const audits = (m.cutoff_checks || []).map(s => ({
+    source: s.source, reason: s.reason,
+    proof: s.evidence || {source_url:s.url,raw_sha256:s.sha,fetched_at:s.fetched_at,locator:s.locator}
+  }));
   const details = entries.map(([k, v]) => ({
     vendor: m.vendor,
     cells: {
@@ -480,10 +508,12 @@ function detailPage() {
       cutoff_status:cell(k===names.knowledge_cutoff?cutoff.status:null),
       precision:cell(k===names.knowledge_cutoff?cutoff.values?.map(x=>x.precision).join(", "):null),
       kind:cell(k===names.knowledge_cutoff?cutoff.values?.map(x=>x.kind).join(", "):null),
-      reason:cell(k===names.knowledge_cutoff?m.cutoff_reason:null)
+      reason:k===names.knowledge_cutoff ?
+        {...cell(m.cutoff_reason), sources: audits.map(s => s.proof)} : cell(null)
     }
   }));
-  const checks=(m.cutoff_checks||[]).map(s=>link(s.source,{source_url:s.url,raw_sha256:s.sha,fetched_at:s.fetched_at,locator:s.locator},m.vendor)).join(" · ");
+  const checks=audits.map(s=>link(s.reason ? s.source + " · " + s.reason : s.source,
+    s.proof,m.vendor)).join("<br>");
   const pkeys = ["component", "service_tier", "amount_usd", "unit", "condition", "region", "effective_from",
     "effective_to", "raw_label", "raw_unit", "raw_value", "free_tier", "status"
   ];
@@ -508,6 +538,13 @@ function changesPage() {
     "run_id"
   ];
   const rows = db.changes.filter(r => matches(r, ["vendor", "run_id", "change"])).map(r => {
+    if (r.field === "knowledge_cutoff") {
+      const row = rowOf(r, keys);
+      row.cells.field = cell(r.field, null, names[r.field]);
+      row.cells.old_value = cutoffCell(r.old_value, r.old_evidence, r.vendor, null, r.previous_observation);
+      row.cells.new_value = cutoffCell(r.new_value, r.new_evidence || r.evidence, r.vendor);
+      return row;
+    }
     if (!deprecationFields.includes(r.field)) return rowOf(r, keys, {
       old_value:r.old_evidence || (r.new_value==null?r.evidence:null), new_value: r.new_value==null?null:r.new_evidence || r.evidence
     });
