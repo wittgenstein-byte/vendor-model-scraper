@@ -147,7 +147,7 @@ class Fetcher:
         self.sleep = sleep
         self.robots, self.last = {}, {}
 
-    def request(self, url, sid):
+    def request(self, url, sid, ids=()):
         host = urlsplit(url).hostname
         for attempt in range(4):
             if host in self.last:
@@ -156,6 +156,7 @@ class Fetcher:
             start = time.monotonic()
             info = {
                 "source": sid,
+                "model_ids": list(ids),
                 "url": url,
                 "fetched_at": at,
                 "status": None,
@@ -168,6 +169,18 @@ class Fetcher:
                     url, headers={"User-Agent": AGENT}, follow_redirects=False
                 )
                 sha, text, redacted = archive(self.root, res.content)
+                if res.is_redirect and res.headers.get("location"):
+                    target = urlsplit(urljoin(url, res.headers["location"]))
+                    safe_path = (
+                        target.path
+                        if allowed(
+                            target._replace(query="", fragment="").geturl(), self.config
+                        )
+                        else "/…"
+                    )
+                    info["redirect_to"] = (
+                        f"{target.scheme}://{target.hostname}" + safe_path
+                    )
                 info.update(
                     status=res.status_code,
                     sha=sha,
@@ -209,9 +222,13 @@ class Fetcher:
             raise Unavailable("robots denied or unavailable")
 
     def get(self, source, url, ids=()):
+        visited = set()
         for _ in range(6):
+            if url in visited:
+                raise Unavailable("redirect loop")
+            visited.add(url)
             self.check(url)
-            res, text, at, sha = self.request(url, source["id"])
+            res, text, at, sha = self.request(url, source["id"], ids)
             if res.is_redirect and res.headers.get("location"):
                 target = urljoin(url, res.headers["location"])
                 if not match_url(target, source["url"]):
@@ -242,8 +259,9 @@ class Replay:
         if url not in self.files:
             raise Unavailable("no fixture")
         meta = self.files[url]
+        body = (self.folder / meta["file"]).read_bytes()
         sha, text, cleaned = archive(
-            self.root, (self.folder / meta["file"]).read_bytes()
+            self.root, gzip.decompress(body) if meta["file"].endswith(".gz") else body
         )
         if sha != meta["sha256"]:
             raise ValueError("Fixture checksum mismatch")

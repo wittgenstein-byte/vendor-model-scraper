@@ -1,13 +1,14 @@
 import asyncio
 import json
-import sys
+import shutil
 from copy import deepcopy
 from datetime import datetime
-from types import SimpleNamespace
 
 import httpx
 import pytest
+import yaml
 
+import adapters
 from core.app import Busy, database, due, exclusive, run
 from core.history import broken, cleanup, latest, save
 from core.models import merge, validate
@@ -236,15 +237,29 @@ def test_catchup(tmp_path):
 def test_isolation_and_extensibility(tmp_path, monkeypatch):
     cfg = vendors()["google"]
     fake = {**cfg, "vendor": "example-ai", "display_name": "Demo"}
-    cfgs = {"example-ai": fake, "google": cfg}
-    from adapters.google import parse
-
-    monkeypatch.setitem(
-        sys.modules, "adapters.example-ai", SimpleNamespace(parse=parse)
+    sandbox = tmp_path / "extension"
+    for folder in ("vendors", "adapters"):
+        (sandbox / folder).mkdir(parents=True)
+    (sandbox / "vendors/example-ai.yaml").write_text(
+        yaml.safe_dump(fake), encoding="utf-8"
     )
+    (sandbox / "adapters/example-ai.py").write_text(
+        "from adapters.google import parse as parse\n", encoding="utf-8"
+    )
+    shutil.copytree(
+        ROOT / "tests/fixtures/google", sandbox / "tests/fixtures/example-ai"
+    )
+    monkeypatch.setattr(
+        adapters, "__path__", [str(sandbox / "adapters"), *adapters.__path__]
+    )
+    cfgs = vendors(sandbox / "vendors") | vendors()
+    assert set(cfgs) == {"example-ai", "google"}
 
     def factory(config, root, record):
-        return Replay(ROOT / "tests/fixtures/google", root, record)
+        folder = sandbox / "tests/fixtures" / config["vendor"]
+        return Replay(
+            folder if folder.exists() else ROOT / "tests/fixtures/google", root, record
+        )
 
     run(tmp_path, configs=cfgs, factory=factory)
 

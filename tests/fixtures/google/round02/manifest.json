@@ -1,0 +1,242 @@
+[
+  {
+    "file": "340a1006d7e2b4b9f1dad29a63e5074af2a71408f5e9d85c0a39f829e4684ba3.gz",
+    "url": "https://aistudio.google.com/docs/models.md",
+    "sha256": "340a1006d7e2b4b9f1dad29a63e5074af2a71408f5e9d85c0a39f829e4684ba3",
+    "utc": "2026-12-18T14:05:18.465351+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "20dbf3e997e12910b4d4d0fa51d8c12715ec8c2401e0e78d7e22b0a01d0fec37.gz",
+    "url": "https://aistudio.google.com/docs/pricing.md",
+    "sha256": "20dbf3e997e12910b4d4d0fa51d8c12715ec8c2401e0e78d7e22b0a01d0fec37",
+    "utc": "2026-12-18T14:05:19.864944+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "f7cd335dced92fb12b195aa0625ad33ef2b7977051b4e571c8b88bed8ae520b7.gz",
+    "url": "https://aistudio.google.com/docs/thinking.md",
+    "sha256": "f7cd335dced92fb12b195aa0625ad33ef2b7977051b4e571c8b88bed8ae520b7",
+    "utc": "2026-12-18T14:05:21.364782+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "6366a5469a08ed5eb3bb17cbd3b307ef9274fd32ac25ac5696ac751f4d7e5d9b.gz",
+    "url": "https://aistudio.google.com/docs/deprecations",
+    "sha256": "6366a5469a08ed5eb3bb17cbd3b307ef9274fd32ac25ac5696ac751f4d7e5d9b",
+    "utc": "2026-12-18T14:05:22.780322+07:00",
+    "status": 200,
+    "redacted": true
+  },
+  {
+    "file": "82b1fa6e576499a847c70c137182bf3ea4bf0bd4d7720de697d33b07089fe120.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-4-carbon.md",
+    "sha256": "82b1fa6e576499a847c70c137182bf3ea4bf0bd4d7720de697d33b07089fe120",
+    "utc": "2026-12-18T14:05:24.272778+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "3ac1399eee960f02b61a2d3ea92c957edcb5c6b95376c685667ba351ed769e02.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-4-neon.md",
+    "sha256": "3ac1399eee960f02b61a2d3ea92c957edcb5c6b95376c685667ba351ed769e02",
+    "utc": "2026-12-18T14:05:25.622641+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "735772592efa7b0e84cd89019d72be2ce88c9ade69120645fbd896e42bf65379.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-4-hydrogen.md",
+    "sha256": "735772592efa7b0e84cd89019d72be2ce88c9ade69120645fbd896e42bf65379",
+    "utc": "2026-12-18T14:05:26.969781+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "5253493950ce00fde05e32b9e231dcba5aae9c31386c9ebee345828370a5714a.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3.8-flash.md",
+    "sha256": "5253493950ce00fde05e32b9e231dcba5aae9c31386c9ebee345828370a5714a",
+    "utc": "2026-12-18T14:05:28.546105+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "c23c0c5a3af6880b3ddec58b7de5692669c440b10e971827831151f264472f7b.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3.6-flash.md",
+    "sha256": "c23c0c5a3af6880b3ddec58b7de5692669c440b10e971827831151f264472f7b",
+    "utc": "2026-12-18T14:05:29.882409+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "76f9f2276f152ba71d6de6ee514158c9eb45067e91e912c7b273ba17c38550b8.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3.5-flash-lite.md",
+    "sha256": "76f9f2276f152ba71d6de6ee514158c9eb45067e91e912c7b273ba17c38550b8",
+    "utc": "2026-12-18T14:05:31.278837+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "bd27d4b5c3ef6b0d8e38e3d160acaf2fc71b38e3dded79fb62845223637b3d20.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3.1-flash-lite.md",
+    "sha256": "bd27d4b5c3ef6b0d8e38e3d160acaf2fc71b38e3dded79fb62845223637b3d20",
+    "utc": "2026-12-18T14:05:32.634057+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "ba8deb903f9514fd8dd3cff88544d0bceece70fa17a12f81f9206af1dc96f03d.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-nano-banana-3.md",
+    "sha256": "ba8deb903f9514fd8dd3cff88544d0bceece70fa17a12f81f9206af1dc96f03d",
+    "utc": "2026-12-18T14:05:33.978778+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "7456bcdc6d531ab1faf48280918ee3cc0764dbd3e21d348ee8b035922e01aeeb.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-nano-banana-2.1.md",
+    "sha256": "7456bcdc6d531ab1faf48280918ee3cc0764dbd3e21d348ee8b035922e01aeeb",
+    "utc": "2026-12-18T14:05:35.318022+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "67c4f0dcbe63a897f43abbbc50edb05653b00e55fa9baeac36ebbaa69a186a6b.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3.1-flash-image.md",
+    "sha256": "67c4f0dcbe63a897f43abbbc50edb05653b00e55fa9baeac36ebbaa69a186a6b",
+    "utc": "2026-12-18T14:05:36.665696+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "6882c8f412aaa153e5b45c511779f1c3b2c6a0bff0007f57c826c14687647c82.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3.1-flash-lite-image.md",
+    "sha256": "6882c8f412aaa153e5b45c511779f1c3b2c6a0bff0007f57c826c14687647c82",
+    "utc": "2026-12-18T14:05:38.123625+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "883eafe81b13f96d34a5cb8d06fa498cfa84ebe99fb6e365d3551bafc5fd11cd.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3-pro-image.md",
+    "sha256": "883eafe81b13f96d34a5cb8d06fa498cfa84ebe99fb6e365d3551bafc5fd11cd",
+    "utc": "2026-12-18T14:05:39.535225+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "76aea2c993c9ae6ae3d254f608c1819c0641ebb8d0fb453113d8e035b6cbf49c.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-omni-flash.md",
+    "sha256": "76aea2c993c9ae6ae3d254f608c1819c0641ebb8d0fb453113d8e035b6cbf49c",
+    "utc": "2026-12-18T14:05:40.901629+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "2244930167bf4ecd243bd149427942fa43b8280604cdf35d278172720884e301.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3.1-pro-preview.md",
+    "sha256": "2244930167bf4ecd243bd149427942fa43b8280604cdf35d278172720884e301",
+    "utc": "2026-12-18T14:05:42.297604+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "fbbc2240845f1a90910a6c1825986319e4b8d6ed80b21a126bd4e37a36331e88.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-3-flash-preview.md",
+    "sha256": "fbbc2240845f1a90910a6c1825986319e4b8d6ed80b21a126bd4e37a36331e88",
+    "utc": "2026-12-18T14:05:43.696355+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "7a6291e63f218efb5d6839036e80b6d7f01ada2615788f5a690edeeda6252ad7.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-2.5-flash-image.md",
+    "sha256": "7a6291e63f218efb5d6839036e80b6d7f01ada2615788f5a690edeeda6252ad7",
+    "utc": "2026-12-18T14:05:45.108437+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "e7d569bbbef7a8b51b1cd6d0104983ce32701a3fb9393963156d73c81c3d2360.gz",
+    "url": "https://aistudio.google.com/docs/models/gemini-2.5-flash-lite.md",
+    "sha256": "e7d569bbbef7a8b51b1cd6d0104983ce32701a3fb9393963156d73c81c3d2360",
+    "utc": "2026-12-18T14:05:46.452567+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "22fb5bf9a0011deeec58f306d1c35a98ab318be9686dcf6b6e69631b2c0e0dd2.gz",
+    "url": "https://aistudio.google.com/docs/models/genie-4.md",
+    "sha256": "22fb5bf9a0011deeec58f306d1c35a98ab318be9686dcf6b6e69631b2c0e0dd2",
+    "utc": "2026-12-18T14:05:47.848204+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "81831bc0b1d50fd5a1f0bc2eed7fe34acd75134ecbd306f037afb9cbf9c6c74b.gz",
+    "url": "https://deepmind.google/models/model-cards/gemini-4-carbon/",
+    "sha256": "81831bc0b1d50fd5a1f0bc2eed7fe34acd75134ecbd306f037afb9cbf9c6c74b",
+    "utc": "2026-12-18T14:05:50.870016+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "71bae211643d3eacb0275c0a0590c8e017aa54dd25e301dc95887473080e07c7.gz",
+    "url": "https://deepmind.google/models/model-cards/gemini-4-neon/",
+    "sha256": "71bae211643d3eacb0275c0a0590c8e017aa54dd25e301dc95887473080e07c7",
+    "utc": "2026-12-18T14:05:53.345214+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "eec16941c40b6b92d157ec3c9f81f0a03cb5baeb405b7c03b795f5c61d4aad0a.gz",
+    "url": "https://deepmind.google/models/model-cards/gemini-4-hydrogen/",
+    "sha256": "eec16941c40b6b92d157ec3c9f81f0a03cb5baeb405b7c03b795f5c61d4aad0a",
+    "utc": "2026-12-18T14:05:54.800162+07:00",
+    "status": 200,
+    "redacted": true
+  },
+  {
+    "file": "447de4007a45cb9a891934b052b17c7b4ca3a164c6beba84792c204a8173be55.gz",
+    "url": "https://deepmind.google/models/model-cards/gemini-3-8-flash/",
+    "sha256": "447de4007a45cb9a891934b052b17c7b4ca3a164c6beba84792c204a8173be55",
+    "utc": "2026-12-18T14:05:57.713635+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "492e7fef306c9c5870a9b2ccc0b77fb87281744384a33d6d22d46b385213a8b3.gz",
+    "url": "https://deepmind.google/models/model-cards/gemini-3-6-flash/",
+    "sha256": "492e7fef306c9c5870a9b2ccc0b77fb87281744384a33d6d22d46b385213a8b3",
+    "utc": "2026-12-18T14:06:00.6461+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "5312f9921949f6ed94cbeaa3b0fb099046572b7b925f2d299c7eb2b90d458fcc.gz",
+    "url": "https://deepmind.google/models/model-cards/gemini-3-5-flash-lite/",
+    "sha256": "5312f9921949f6ed94cbeaa3b0fb099046572b7b925f2d299c7eb2b90d458fcc",
+    "utc": "2026-12-18T14:06:02.185951+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "7e9a6039835c1bccb6c4b8501b8efc69ce07f558d80f5230e8f64a8c9fb7dedd.gz",
+    "url": "https://deepmind.google/models/model-cards/gemini-3-1-flash-lite/",
+    "sha256": "7e9a6039835c1bccb6c4b8501b8efc69ce07f558d80f5230e8f64a8c9fb7dedd",
+    "utc": "2026-12-18T14:06:04.21488+07:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "file": "b013fe9aa424d23b466fabd899e40af0ec852825fd9a2b7923ef5af5565be721.gz",
+    "url": "https://deepmind.google/models/model-cards/gemini-3-1-pro/",
+    "sha256": "b013fe9aa424d23b466fabd899e40af0ec852825fd9a2b7923ef5af5565be721",
+    "utc": "2026-12-18T14:06:06.175891+07:00",
+    "status": 200,
+    "redacted": false
+  }
+]

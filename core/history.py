@@ -35,7 +35,7 @@ def save(db, run, vendor, models, previous, at):
     day = at[:10]
     current = {m["model_id"]: m for m in models}
 
-    def change(mid, kind, field, old, new, evidence, pct=None):
+    def change(mid, kind, field, old, new, evidence, pct=None, old_evidence=None):
         data = {
             "run_id": run,
             "vendor": vendor,
@@ -46,6 +46,8 @@ def save(db, run, vendor, models, previous, at):
             "new_value": new,
             "change_pct": pct,
             "evidence": evidence,
+            "old_evidence": old_evidence or (evidence if new is None else None),
+            "new_evidence": evidence if new is not None else None,
             "validation": current.get(mid, previous.get(mid))["validation"]["result"],
         }
         db.execute(
@@ -77,6 +79,7 @@ def save(db, run, vendor, models, previous, at):
                         prior[field],
                         model[field],
                         model["provenance"].get(field),
+                        old_evidence=prior["provenance"].get(field),
                     )
 
     observations = {
@@ -132,6 +135,7 @@ def save(db, run, vendor, models, previous, at):
                 after,
                 sample["evidence"],
                 pct,
+                old.get("evidence") if old else None,
             )
 
     for mid, m in current.items():

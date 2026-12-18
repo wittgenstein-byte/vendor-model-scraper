@@ -29,6 +29,7 @@ def collect(config, fetcher, root, day, report):
                     "source": sid,
                     "url": url if allowed(url, config) else "",
                     "error": str(exc),
+                    "model_ids": ids,
                 }
             )
             for mid in ids or ["*"]:
@@ -39,6 +40,15 @@ def collect(config, fetcher, root, day, report):
             continue
         documents.add((doc.sha, doc.url, doc.at, doc.method))
         rows = adapter.parse(sid, doc)
+        if "knowledge_cutoff" in source["provides"]:
+            for row in rows:
+                row["checked_source"] = {
+                    "source": sid,
+                    "url": doc.url,
+                    "fetched_at": doc.at,
+                    "sha": doc.sha,
+                    "locator": " / ".join(source["provides"]),
+                }
         if source.get("required") and not rows:
             return "adapter_broken", []
         if (

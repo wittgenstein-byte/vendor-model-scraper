@@ -68,6 +68,8 @@ let db, page, params, filters = {},
   sorting = {},
   visible = null;
 const names = {
+  model_ids:"รหัสโมเดล", redirect_to:"ปลายทาง redirect", cutoff_status:"สถานะ cutoff",
+  precision:"ความละเอียด",kind:"ชนิด",reason:"เหตุผล",
   model_id: "Model ID",
   vendor: "ผู้ให้บริการ",
   display_name: "ชื่อโมเดล",
@@ -201,8 +203,12 @@ function rowOf(obj, keys, proof = {}) {
 function field(m, k) {
   let v = m[k],
     e = m.provenance[k];
-  if (v?.status && v.status !== "ok") return cell(v.status, null, null, muted(v.status));
-  if (k === "knowledge_cutoff") return cell(v.values.map(a => a.value).join(", "), e);
+  if (v?.status && v.status !== "ok") {
+    const reason = k==="knowledge_cutoff" && m.cutoff_reason;
+    return cell(v.status, null, null, reason ? '<span tabindex="0" data-tip="'+esc(reason)+'">'+muted(v.status)+'</span>' : muted(v.status));
+  }
+  if (k === "knowledge_cutoff") return cell(v.values.map(a => a.value).join(", "), e,null,
+    v.values.map(a=>link(a.value,m.provenance.cutoff_by_kind?.[a.kind]||e,m.vendor)).join(", "));
   if (k === "reasoning") return cell(v.levels.join(", ") + (v.default ? " · " + v.default+" (ค่าเริ่มต้น)" :
     ""), e);
   if (v?.value != null) return cell(v.value, e, (v.approximate ? "≈ " : "") + money(v.value) + (v.by_mode
@@ -430,13 +436,19 @@ function detailPage() {
     for (const c of m[k].choices || []) entries.push([names[k] + " · หลักฐาน", cell(txt(c.value), c
       .evidence)])
   }
+  const cutoff=m.knowledge_cutoff;
   const details = entries.map(([k, v]) => ({
     vendor: m.vendor,
     cells: {
       field: cell(k),
-      value: v
+      value: v,
+      cutoff_status:cell(k===names.knowledge_cutoff?cutoff.status:null),
+      precision:cell(k===names.knowledge_cutoff?cutoff.values?.map(x=>x.precision).join(", "):null),
+      kind:cell(k===names.knowledge_cutoff?cutoff.values?.map(x=>x.kind).join(", "):null),
+      reason:cell(k===names.knowledge_cutoff?m.cutoff_reason:null)
     }
   }));
+  const checks=(m.cutoff_checks||[]).map(s=>link(s.source,{source_url:s.url,raw_sha256:s.sha,fetched_at:s.fetched_at,locator:s.locator},m.vendor)).join(" · ");
   const pkeys = ["component", "service_tier", "amount_usd", "unit", "condition", "region", "effective_from",
     "effective_to", "raw_label", "raw_unit", "raw_value", "free_tier", "status"
   ];
@@ -451,7 +463,8 @@ function detailPage() {
   const events = db.events.filter(e => refKey(e) === params);
   return (m.validation.messages.length ? '<div class="notice">' + esc(explain(m.validation.messages)) +
       '</div>' : "") +
-    table("detail", "ข้อมูลโมเดล", ["field", "value"], details, m.vendor) + table("prices", "ราคาและเงื่อนไข",
+    (checks&&m.category==="text"?'<div class="panel pad">เอกสารที่ตรวจสำหรับ Knowledge cutoff · '+checks+'</div>':"")+
+    table("detail", "ข้อมูลโมเดล", ["field", "value","cutoff_status","precision","kind","reason"], details, m.vendor) + table("prices", "ราคาและเงื่อนไข",
       pkeys, prices, m.vendor) + chart(events) + eventsTable(events, m.vendor)
 }
 
@@ -463,14 +476,14 @@ function changesPage() {
       "ทุกการเปลี่ยนแปลง", db.changes.map(r => r.change))) +
     table("changes", "รายการที่เปลี่ยน", keys, db.changes.filter(r => matches(r, ["vendor", "run_id",
       "change"])).map(r => rowOf(r, keys, {
-      new_value: r.evidence
+      old_value:r.old_evidence || (r.new_value==null?r.evidence:null), new_value: r.new_value==null?null:r.new_evidence || r.evidence
     })))
 }
 
 function runsPage() {
   const keys = ["run_id", "vendor", "status", "started", "finished", "trigger", "models", "warnings",
     "errors"];
-  const sourceKeys = ["run_id", "source", "status", "fetched_at", "seconds", "error", "redacted", "url"];
+  const sourceKeys = ["run_id", "source", "model_ids","status", "fetched_at", "seconds", "error", "redacted", "url","redirect_to"];
   const runs = db.runs.filter(r => matches(r, ["vendor", "run_id"], "started"));
   const ids = new Set(runs.map(r => r.run_id + "/" + r.vendor));
   const rows = db.sources.filter(r => ids.has(r.run_id + "/" + r.vendor)).map(r => {

@@ -118,27 +118,72 @@ def thinking(doc):
         yield row
 
 
-def cutoff(doc, row, raw):
-    match = re.search(
-        r"(?i)(?:knowledge (?:cutoff|cut-off)|training data cutoff)[^<>]{0,110}?\b((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+(?:\d{1,2},\s+)?20\d{2})",
-        raw,
+def model_key(name):
+    return re.sub(r"[^a-z0-9]", "", name.lower().removesuffix("-preview"))
+
+
+def cutoff(doc, row, raw, table=False):
+    mid = row["model_id"]
+    if not table:
+        title = re.search(r"<title[^>]*>([^<]+)", raw, re.IGNORECASE)
+        if not title or model_key(re.split(r"\s+[-–—]\s+", title[1])[0]) != model_key(
+            mid
+        ):
+            row["cutoff_reason"] = "ชื่อบน model card ไม่ตรงกับรุ่น"
+            return
+        raw = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", raw)
+    prefix = r"(?i)(?:knowledge cut[- ]?off|training data cutoff)(?: date)?(?: for (?P<model>[\w .-]+?))?\s*(?:is|was|:)\s*"
+    pattern = (
+        r"(?P<date>[A-Za-z]+\s+(?:\d{1,2},\s*)?\d{4}|\d{4}(?:-\d\d){0,2})(?![\w-])"
     )
-    if not match:
+    for match in re.finditer((r"^\s*" if table else prefix) + pattern, raw):
+        if not table and match["model"] and model_key(match["model"]) != model_key(mid):
+            continue
+        original = match["date"]
+        for fmt, output, precision in (
+            ("%B %d, %Y", "%Y-%m-%d", "day"),
+            ("%B %Y", "%Y-%m", "month"),
+            ("%Y-%m-%d", "%Y-%m-%d", "day"),
+            ("%Y-%m", "%Y-%m", "month"),
+            ("%Y", "%Y", "year"),
+        ):
+            try:
+                parsed = datetime.strptime(" ".join(original.split()), fmt)
+            except ValueError:
+                continue
+            iso = parsed.strftime(output)
+            if "2020" <= iso <= doc.at[:10]:
+                value = {
+                    "value": iso,
+                    "precision": precision,
+                    "kind": "training",
+                    "raw": original,
+                }
+                evidence = doc.evidence(match[0], "Knowledge cutoff / " + mid)
+                row.setdefault("cutoff_candidates", []).append((value, evidence))
+                put(row, "knowledge_cutoff", {"values": [value]}, evidence)
+                break
+            row["cutoff_error"] = "V-08 วันที่ cutoff ไม่ถูกต้อง"
+            break
+        else:
+            row["cutoff_error"] = "V-08 วันที่ cutoff ไม่ถูกต้อง"
+    if row.get("cutoff_candidates"):
         return
-    full = "," in match[1]
-    parsed = datetime.strptime(match[1], "%B %d, %Y" if full else "%B %Y")
-    value = {
-        "value": parsed.strftime("%Y-%m-%d" if full else "%Y-%m"),
-        "precision": "day" if full else "month",
-        "kind": "training",
-        "raw": match[1],
+    reviewed = {
+        "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
+        "gemini-3.1-pro-preview": "Gemini 3.1 Pro",
     }
-    put(
-        row,
-        "knowledge_cutoff",
-        {"values": [value]},
-        doc.evidence(match[0], "Knowledge cutoff"),
-    )
+    if (
+        not table
+        and mid in reviewed
+        and "Training Dataset" in raw
+        and reviewed[mid] + " is based on Gemini 3 Pro" in raw
+        and "Training Data Processing" in raw
+        and not re.search(r"cut[- ]?off", raw, re.IGNORECASE)
+    ):
+        row["reviewed_card"] = True
+    else:
+        row["cutoff_reason"] = "ไม่พบวันที่ที่ยืนยันได้สำหรับรุ่นนี้"
 
 
 def detail(doc):
@@ -193,28 +238,21 @@ def detail(doc):
                 and "max_input_tokens" not in row["values"]
             ):
                 row["unpublished"] = ["max_input_tokens"]
+            row["reviewed_detail"] = bool(
+                limits
+                and "versions" in fields
+                and not re.search(r"cut[- ]?off", table, re.IGNORECASE)
+            )
+            if (
+                "max_input_tokens" in row["values"]
+                and "max_output_tokens" in row["values"]
+                and "context_window" not in row["values"]
+                and "context" not in limits.lower()
+            ):
+                row.setdefault("unpublished", []).append("context_window")
             for key, val in fields.items():
-                if "cutoff" in key:
-                    cutoff(doc, row, table)
-                    if "knowledge_cutoff" not in row["values"]:
-                        match = re.search(r"([A-Za-z]+ 20\d\d)", val)
-                        if match:
-                            parsed = datetime.strptime(match[1], "%B %Y")
-                            put(
-                                row,
-                                "knowledge_cutoff",
-                                {
-                                    "values": [
-                                        {
-                                            "value": parsed.strftime("%Y-%m"),
-                                            "precision": "month",
-                                            "kind": "training",
-                                            "raw": match[1],
-                                        }
-                                    ]
-                                },
-                                doc.evidence(val, key),
-                            )
+                if "cutoff" in key or "cut-off" in key:
+                    cutoff(doc, row, val, table=True)
                 if "model card" in key and not re.search(
                     r"image|banana|genie|omni|veo", mid
                 ):
@@ -243,6 +281,11 @@ def detail(doc):
                         )
                         put(extra, "lifecycle", "preview", proof)
                         put(extra, "category", "text", proof)
+                        if code.endswith("-customtools"):
+                            extra["scope_parent"] = mid
+                            extra["reviewed_detail"] = row[
+                                "reviewed_detail"
+                            ] and not re.search(r"cut[- ]?off", doc.text, re.IGNORECASE)
                         yield extra
                     aliases = [
                         a for a in re.findall(r"`([\w.-]+-latest)`", val) if a != mid

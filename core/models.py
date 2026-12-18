@@ -3,6 +3,7 @@
 import json
 import re
 from collections import defaultdict
+from datetime import datetime
 from decimal import Decimal
 
 from .sources import read_raw, trusted
@@ -83,7 +84,23 @@ def validate(model, day, issues):
             "จำนวน token เกิน context",
         )
     for cutoff in model["knowledge_cutoff"].get("values", []):
-        check("2020" <= cutoff["value"] <= day, 8, "วันที่ cutoff ไม่ถูกต้อง")
+        fmt = {"day": "%Y-%m-%d", "month": "%Y-%m", "year": "%Y"}.get(
+            cutoff.get("precision")
+        )
+        try:
+            value = cutoff["value"]
+            valid = bool(
+                fmt
+                and datetime.strptime(value, fmt).strftime(fmt) == value
+                and "2020" <= value <= day
+            )
+        except (TypeError, ValueError, KeyError):
+            valid = False
+        if not check(valid, 8, "วันที่ cutoff ไม่ถูกต้อง"):
+            model["knowledge_cutoff"] = {"status": "parse_failed"}
+            model["provenance"].pop("knowledge_cutoff", None)
+            model["cutoff_reason"] = "วันที่ไม่ผ่าน V-08"
+            break
     reasoning = model["reasoning"]
     if reasoning.get("default") is not None and reasoning.get("control") in (
         "level",
@@ -219,16 +236,40 @@ def merge(config, fragments, failed, root, documents, day):
         if not verified(meta.get("proof", {}).get("model_id")):
             raise ValueError("V-14 invalid model ID provenance")
         m["provenance"]["model_id"] = meta["proof"]["model_id"]
+        scope = meta.get("scope_parent", mid)
+        related = by_id[scope]
+        m["cutoff_checks"] = [
+            r["checked_source"] for r in related if "checked_source" in r
+        ]
+        reviewed = any(r.get("reviewed_detail") for r in rows) and any(
+            r.get("reviewed_card") for r in related
+        )
+        for r in rows:
+            if r.get("cutoff_error"):
+                issues.append(r["cutoff_error"])
         for key in (*META, *FIELDS):
             if key in FIELDS and m["category"] in ("video", "image"):
                 m[key] = {"status": "not_applicable"}
                 continue
             choices = []
             missing = set(failed.get("*", [])) | set(failed.get(mid, []))
+            if key == "knowledge_cutoff":
+                missing.update(failed.get(scope, []))
             for row in sorted(rows, key=lambda r: -r.get("rank", 0)):
                 if key not in row.get("values", {}):
                     continue
                 value = row["values"][key]
+                if key == "knowledge_cutoff" and row.get("cutoff_candidates"):
+                    for item, proof in row["cutoff_candidates"]:
+                        if verified(proof) and not any(
+                            c["value"]["values"][0]["value"] == item["value"]
+                            and c["value"]["values"][0]["kind"] == item["kind"]
+                            for c in choices
+                        ):
+                            choices.append(
+                                {"value": {"values": [item]}, "evidence": proof}
+                            )
+                    continue
                 e = row.get("proof", {}).get(key)
                 if verified(e) and value not in [c["value"] for c in choices]:
                     choices.append({"value": value, "evidence": e})
@@ -237,6 +278,19 @@ def merge(config, fragments, failed, root, documents, day):
                 m["provenance"][key] = best["evidence"]
                 if key in META:
                     m[key] = best["value"]
+                elif (
+                    key == "knowledge_cutoff"
+                    and len(choices) > 1
+                    and len({c["value"]["values"][0]["kind"] for c in choices})
+                    == len(choices)
+                ):
+                    m[key] = {
+                        "status": "ok",
+                        "values": [c["value"]["values"][0] for c in choices],
+                    }
+                    m["provenance"]["cutoff_by_kind"] = {
+                        c["value"]["values"][0]["kind"]: c["evidence"] for c in choices
+                    }
                 elif len(choices) > 1:
                     m[key] = {"status": "conflict", "choices": choices}
                     issues.append(f"W {key} ข้อมูลขัดกัน")
@@ -246,13 +300,32 @@ def merge(config, fragments, failed, root, documents, day):
                 status = "parse_failed"
                 if key in missing:
                     status = "source_unavailable"
-                elif key in config.get("not_published", []) or any(
-                    key in r.get("unpublished", []) for r in rows
+                elif (
+                    (
+                        key == "knowledge_cutoff"
+                        and reviewed
+                        and not any(r.get("cutoff_error") for r in rows)
+                    )
+                    or key in config.get("not_published", [])
+                    or any(key in r.get("unpublished", []) for r in rows)
                 ):
                     status = "not_published"
                 if any(key in r.get("values", {}) for r in rows):
                     status = "parse_failed"
                 m[key] = {"status": status}
+                if key == "knowledge_cutoff":
+                    m["cutoff_reason"] = {
+                        "source_unavailable": "เข้าถึงเอกสารที่ต้องใช้ไม่ได้ ตรวจสาเหตุในหน้าสถานะการทำงาน",
+                        "not_published": "ตรวจหน้าโมเดลและ Training Dataset แล้ว พบเพียงการอ้างถึงรุ่นฐาน ไม่มีวันที่สำหรับ ID นี้",
+                        "parse_failed": next(
+                            (
+                                r.get("cutoff_error") or r.get("cutoff_reason")
+                                for r in rows
+                                if r.get("cutoff_reason") or r.get("cutoff_error")
+                            ),
+                            "ยังยืนยันวันที่จากเอกสารของรุ่นนี้ไม่ได้",
+                        ),
+                    }[status]
                 if status in ("parse_failed", "source_unavailable"):
                     issues.append(f"W {key} {status}")
             elif key in ("display_name", "category"):
