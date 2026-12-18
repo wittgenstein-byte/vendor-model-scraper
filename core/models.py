@@ -1,0 +1,294 @@
+"""Shared normalization, evidence checks, and SRS section 9 validation."""
+
+import json
+import re
+from collections import defaultdict
+from decimal import Decimal
+
+from .sources import read_raw, trusted
+
+FIELDS = (
+    "context_window",
+    "max_input_tokens",
+    "max_output_tokens",
+    "knowledge_cutoff",
+    "reasoning",
+)
+META = ("display_name", "category", "aliases", "lifecycle")
+
+
+def canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def tokens(raw, base=None):
+    text = raw.strip().replace(",", "").upper()
+    if text.endswith(("K", "M")):
+        factor = (base or 1000) ** (1 if text[-1] == "K" else 2)
+        return {"value": int(Decimal(text[:-1]) * factor), "approximate": base is None}
+    return {"value": int(text)}
+
+
+def normalize_amount(value, unit):
+    amount = Decimal(value)
+    factor, target = {
+        "per_1k_tokens": (1000, "per_1m_tokens"),
+        "per_token": (1000000, "per_1m_tokens"),
+        "per_1k_calls": (Decimal("0.001"), "per_call"),
+    }.get(unit, (1, unit))
+    return format(amount * factor, "f"), target
+
+
+def identity(p):
+    return canonical(
+        [p.get(k) for k in ("component", "unit", "service_tier", "region", "condition")]
+    )
+
+
+def active(p, day):
+    return (
+        (p.get("effective_from") or "")
+        <= day
+        <= (p.get("effective_to") or "9999-12-31")
+    )
+
+
+def percent(old, new):
+    if old is None or new is None or not Decimal(old):
+        return None
+    return format(
+        ((Decimal(new) / Decimal(old) - 1) * 100).quantize(Decimal("0.01")), "f"
+    )
+
+
+def validate(model, day, issues):
+    def check(ok, code, description):
+        if not ok:
+            issues.append(f"V-{code:02} {description}")
+        return ok
+
+    check(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", model["model_id"]),
+        10,
+        "รูปแบบ model ID",
+    )
+    context = model["context_window"].get("value")
+    if context is not None:
+        check(1000 <= context <= 20000000, 7, "context window นอกช่วง")
+        limits = [model[f].get("value") for f in FIELDS[1:3]]
+        limits.extend(model["max_output_tokens"].get("by_mode", {}).values())
+        check(
+            all(n <= context for n in limits if n is not None),
+            6,
+            "จำนวน token เกิน context",
+        )
+    for cutoff in model["knowledge_cutoff"].get("values", []):
+        check("2020" <= cutoff["value"] <= day, 8, "วันที่ cutoff ไม่ถูกต้อง")
+    reasoning = model["reasoning"]
+    if reasoning.get("default") is not None and reasoning.get("control") in (
+        "level",
+        "effort",
+    ):
+        check(
+            reasoning["default"] in reasoning.get("levels", []),
+            9,
+            "ค่าเริ่มต้น reasoning ไม่อยู่ในรายการ",
+        )
+    groups = defaultdict(dict)
+    steps = defaultdict(dict)
+    for p in model["prices"]:
+        if p["status"] != "ok":
+            continue
+        unit = p["unit"]
+        amount = Decimal(p["amount_usd"])
+        if not check(p.get("currency") == "USD", 12, "รองรับเฉพาะ USD"):
+            p["status"] = "parse_failed"
+        if unit == "per_1m_tokens" and not check(
+            Decimal("0.001") <= amount <= 1000, 1, "ราคาต่อ 1M token นอกช่วง"
+        ):
+            p["status"] = "parse_failed"
+        if unit == "per_call" and not check(
+            Decimal("0.0001") <= amount <= 10, 2, "ราคาต่อครั้งนอกช่วง"
+        ):
+            p["status"] = "parse_failed"
+        if not active(p, day) or p["status"] != "ok":
+            continue
+        cond = dict(p.get("condition") or {})
+        group = (unit, p["service_tier"], p["region"])
+        groups[group + (canonical(cond),)][p["component"]] = amount
+        step = cond.pop("prompt_tokens", None) or cond.pop("time_window", None)
+        if step:
+            key = group + (p["component"], canonical(cond))
+            steps[key]["high" if step.startswith(">") or step == "peak" else "low"] = (
+                amount
+            )
+    for group in groups.values():
+        if "input" in group:
+            if "output" in group:
+                check(group["output"] >= group["input"], 3, "output ต่ำกว่า input")
+            if "cache_read" in group:
+                check(
+                    group["cache_read"] < group["input"], 4, "cache read ไม่ต่ำกว่า input"
+                )
+    for step in steps.values():
+        if "high" in step and "low" in step:
+            check(step["high"] >= step["low"], 5, "ราคาขั้นบนต่ำกว่าขั้นปกติ")
+    if model["category"] == "text":
+        check(
+            {"input", "output"} <= {k for g in groups.values() for k in g},
+            13,
+            "ราคา input หรือ output ไม่ครบ",
+        )
+    model["prices_status"] = "ok" if model["prices"] else "parse_failed"
+    if any(p["status"] != "ok" for p in model["prices"]):
+        model["prices_status"] = (
+            "conflict"
+            if any(p["status"] == "conflict" for p in model["prices"])
+            else "parse_failed"
+        )
+    model["validation"] = {"messages": list(dict.fromkeys(issues))}
+    grade(model)
+
+
+def grade(m):
+    messages = m["validation"]["messages"]
+    warning = ("V-03", "V-04", "V-05", "V-11", "W ")
+    m["validation"]["result"] = (
+        "error"
+        if any(not x.startswith(warning) for x in messages)
+        else "warning"
+        if messages
+        else "pass"
+    )
+
+
+def merge(config, fragments, failed, root, documents, day):
+    """Only catalog rows create models. A fragment never gives a parser write access."""
+    by_id = defaultdict(list)
+    for f in fragments:
+        by_id[f["model_id"]].append(f)
+    cache = {}
+    result = []
+    for mid, rows in by_id.items():
+        if not any(r.get("catalog") for r in rows):
+            continue
+        issues = []
+
+        def verified(e, issues=issues):
+            if not e or not all(
+                e.get(k)
+                for k in (
+                    "raw_sha256",
+                    "excerpt",
+                    "locator",
+                    "source_url",
+                    "method",
+                    "fetched_at",
+                )
+            ):
+                issues.append("V-14 หลักฐานไม่ครบ")
+                return False
+            if not trusted(e["source_url"], config):
+                issues.append("V-15 URL นอกโดเมน")
+                return False
+            sha = e["raw_sha256"]
+            if sha not in cache:
+                try:
+                    cache[sha] = read_raw(root, sha)
+                except (OSError, ValueError, EOFError):
+                    cache[sha] = ""
+            signature = (sha, e["source_url"], e["fetched_at"], e["method"])
+            if (
+                signature not in documents
+                or len(e["excerpt"]) > 300
+                or e["excerpt"] not in cache[sha]
+            ):
+                issues.append("V-14 หลักฐานไม่ตรงต้นฉบับ")
+                return False
+            return True
+
+        m = {
+            "vendor": config["vendor"],
+            "model_id": mid,
+            "aliases": [],
+            "lifecycle": "unknown",
+            "provenance": {},
+            "prices": [],
+        }
+        meta = next(r for r in rows if r.get("catalog"))
+        if not verified(meta.get("proof", {}).get("model_id")):
+            raise ValueError("V-14 invalid model ID provenance")
+        m["provenance"]["model_id"] = meta["proof"]["model_id"]
+        for key in (*META, *FIELDS):
+            if key in FIELDS and m["category"] in ("video", "image"):
+                m[key] = {"status": "not_applicable"}
+                continue
+            choices = []
+            missing = set(failed.get("*", [])) | set(failed.get(mid, []))
+            for row in sorted(rows, key=lambda r: -r.get("rank", 0)):
+                if key not in row.get("values", {}):
+                    continue
+                value = row["values"][key]
+                e = row.get("proof", {}).get(key)
+                if verified(e) and value not in [c["value"] for c in choices]:
+                    choices.append({"value": value, "evidence": e})
+            if choices:
+                best = choices[0]
+                m["provenance"][key] = best["evidence"]
+                if key in META:
+                    m[key] = best["value"]
+                elif len(choices) > 1:
+                    m[key] = {"status": "conflict", "choices": choices}
+                    issues.append(f"W {key} ข้อมูลขัดกัน")
+                else:
+                    m[key] = dict(status="ok", **best["value"])
+            elif key in FIELDS:
+                status = "parse_failed"
+                if key in missing:
+                    status = "source_unavailable"
+                elif key in config.get("not_published", []) or any(
+                    key in r.get("unpublished", []) for r in rows
+                ):
+                    status = "not_published"
+                if any(key in r.get("values", {}) for r in rows):
+                    status = "parse_failed"
+                m[key] = {"status": status}
+                if status in ("parse_failed", "source_unavailable"):
+                    issues.append(f"W {key} {status}")
+            elif key in ("display_name", "category"):
+                raise ValueError("V-14 invalid catalog metadata")
+        entries = defaultdict(list)
+        for row in rows:
+            for p in row.get("prices", []):
+                key = identity(p), p.get("effective_from"), p.get("effective_to")
+                if not verified(p.get("evidence")) or (
+                    "basis_evidence" in p and not verified(p["basis_evidence"])
+                ):
+                    p["status"] = "parse_failed"
+                    p.pop("evidence", None)
+                    p.pop("amount_usd", None)
+                entries[key].append(p)
+        for prices in entries.values():
+            prices.sort(key=lambda p: -p.get("rank", 0))
+            good = [p for p in prices if p["status"] == "ok"]
+            best = (good or prices)[0]
+            if len({Decimal(p["amount_usd"]) for p in good}) > 1:
+                best = {**best, "status": "conflict", "choices": good}
+                issues.append("W ราคาขัดกัน")
+            m["prices"].append(best)
+        out = m["max_output_tokens"]
+        if "default" in out:
+            m["max_output_tokens_default"] = out["default"]
+        if "by_mode" in out:
+            m["max_output_tokens_by_mode"] = out["by_mode"]
+        for r in rows:
+            for name, info in r.get("modes", {}).items():
+                if out["status"] == "ok" and verified(info["evidence"]):
+                    out.setdefault("by_mode", {})[name] = info["value"]
+                    m["max_output_tokens_by_mode"] = out["by_mode"]
+                    m["provenance"]["max_output_tokens_by_mode." + name] = info[
+                        "evidence"
+                    ]
+        validate(m, day, issues)
+        result.append(m)
+    return result

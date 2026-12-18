@@ -1,0 +1,234 @@
+import json
+import uuid
+from datetime import datetime, timedelta
+from decimal import Decimal
+
+from .models import FIELDS, META, active, canonical, grade, identity, percent
+
+
+def latest(db, vendor):
+    row = db.execute(
+        "SELECT * FROM runs WHERE vendor=? AND status='success' ORDER BY started DESC LIMIT 1",
+        (vendor,),
+    ).fetchone()
+    if row is None:
+        return None, {}
+    return dict(row), {
+        r["model_id"]: json.loads(r["model"])
+        for r in db.execute(
+            "SELECT model_id,model FROM snapshots WHERE run_id=? AND vendor=?",
+            (row["run_id"], vendor),
+        )
+    }
+
+
+def broken(models, count):
+    if not models or len(models) * 2 < count or any(not m["model_id"] for m in models):
+        return True
+    text = [m for m in models if m["category"] == "text"]
+    components = {p["component"] for m in text for p in m["prices"]}
+    return bool(text and not {"input", "output"} <= components)
+
+
+def save(db, run, vendor, models, previous, at):
+    """Caller commits this entire vendor in one transaction."""
+    day = at[:10]
+    current = {m["model_id"]: m for m in models}
+
+    def change(mid, kind, field, old, new, evidence, pct=None):
+        data = {
+            "run_id": run,
+            "vendor": vendor,
+            "model_id": mid,
+            "change": kind,
+            "field": field,
+            "old_value": old,
+            "new_value": new,
+            "change_pct": pct,
+            "evidence": evidence,
+            "validation": current.get(mid, previous.get(mid))["validation"]["result"],
+        }
+        db.execute(
+            "INSERT INTO model_changes VALUES(?,?,?,?)",
+            (run, vendor, mid, canonical(data)),
+        )
+
+    for mid in current.keys() | previous.keys():
+        model = current.get(mid)
+        prior = previous.get(mid)
+        if not model or not prior:
+            change(
+                mid,
+                "new_model" if model else "removed_model",
+                "model_id",
+                mid if prior else None,
+                mid if model else None,
+                (model or prior)["provenance"]["model_id"],
+            )
+        else:
+            for field in (*META, *FIELDS):
+                if prior[field] != model[field]:
+                    change(
+                        mid,
+                        "lifecycle_changed"
+                        if field == "lifecycle"
+                        else "field_changed",
+                        field,
+                        prior[field],
+                        model[field],
+                        model["provenance"].get(field),
+                    )
+
+    observations = {
+        (r["model_id"], r["price_key"]): r
+        for r in db.execute(
+            "SELECT * FROM price_observations WHERE vendor=?", (vendor,)
+        )
+    }
+    found = set()
+    blocked = set()
+
+    def event(mid, key, kind, old, new, last):
+        sample = new or old
+        before = old["amount_usd"] if old else None
+        after = new["amount_usd"] if new else None
+        pct = percent(before, after)
+        data = {
+            k: sample.get(k)
+            for k in ("component", "condition", "service_tier", "unit", "region")
+        }
+        data.update(
+            event_id=uuid.uuid4().hex,
+            run_id=run,
+            vendor=vendor,
+            model_id=mid,
+            event=kind,
+            detected_at=at,
+            old_amount_usd=before,
+            new_amount_usd=after,
+            change_pct=pct,
+            last_seen_old_at=last,
+            vendor_effective_date=new.get("effective_from") if new else None,
+            old_evidence=old.get("evidence") if old else None,
+            new_evidence=new.get("evidence") if new else None,
+        )
+        db.execute(
+            "INSERT INTO price_events VALUES(?,?,?,?,?,?,?,?)",
+            (data["event_id"], run, vendor, mid, key, kind, at, canonical(data)),
+        )
+        if kind != "scheduled":
+            if pct and abs(Decimal(pct)) > 50 and mid in current:
+                current[mid]["validation"]["messages"].append("V-11 ราคาเปลี่ยนเกิน 50%")
+                grade(current[mid])
+            change(
+                mid,
+                "price_changed",
+                sample["component"]
+                + " / "
+                + sample["service_tier"]
+                + " "
+                + canonical(sample["condition"]),
+                before,
+                after,
+                sample["evidence"],
+                pct,
+            )
+
+    for mid, m in current.items():
+        if m["prices_status"] != "ok" or any(
+            x.startswith(("V-01 ", "V-02 ", "V-13 ", "V-12 "))
+            for x in m["validation"]["messages"]
+        ):
+            blocked.add(mid)
+            continue
+        for p in sorted(m["prices"], key=lambda p: p.get("effective_from") or ""):
+            key = identity(p)
+            obs = observations.get((mid, key))
+            old = json.loads(obs["price"]) if obs else None
+            last = obs["last_seen"] if obs else None
+            if not active(p, day):
+                if (p.get("effective_from") or "") > day:
+                    unique = canonical([key, p["effective_from"], p["amount_usd"]])
+                    if not db.execute(
+                        "SELECT 1 FROM price_events WHERE vendor=? AND model_id=? AND price_key=? AND event='scheduled'",
+                        (vendor, mid, unique),
+                    ).fetchone():
+                        present = next(
+                            (
+                                q
+                                for q in m["prices"]
+                                if identity(q) == key and active(q, day)
+                            ),
+                            None,
+                        )
+                        event(
+                            mid,
+                            unique,
+                            "scheduled",
+                            present or old,
+                            p,
+                            at if present else last,
+                        )
+                continue
+            if (mid, key) in found:
+                continue
+            found.add((mid, key))
+            if not obs:
+                event(mid, key, "added", None, p, None)
+            elif obs["removed"]:
+                event(mid, key, "restored", old, p, last)
+            elif Decimal(old["amount_usd"]) != Decimal(p["amount_usd"]):
+                kind = (
+                    "increase"
+                    if Decimal(p["amount_usd"]) > Decimal(old["amount_usd"])
+                    else "decrease"
+                )
+                event(mid, key, kind, old, p, last)
+            db.execute(
+                "INSERT OR REPLACE INTO price_observations VALUES(?,?,?,?,?,0)",
+                (vendor, mid, key, at, canonical(p)),
+            )
+
+    for (mid, key), obs in observations.items():
+        if not obs["removed"] and (mid, key) not in found and mid not in blocked:
+            event(mid, key, "removed", json.loads(obs["price"]), None, obs["last_seen"])
+            db.execute(
+                "UPDATE price_observations SET removed=1 WHERE vendor=? AND model_id=? AND price_key=?",
+                (vendor, mid, key),
+            )
+    db.executemany(
+        "INSERT INTO snapshots VALUES(?,?,?,?)",
+        [(run, vendor, m["model_id"], canonical(m)) for m in models],
+    )
+
+
+def cleanup(db, root, at, snapshot_days=365, raw_days=90):
+    dt = datetime.fromisoformat(at)
+    cutoff = (dt - timedelta(days=snapshot_days)).isoformat()
+    db.execute(
+        """DELETE FROM snapshots WHERE (vendor,run_id) IN (
+          SELECT vendor,run_id FROM runs WHERE started<?)
+        AND run_id != (SELECT run_id FROM runs r WHERE r.vendor=snapshots.vendor
+          AND r.status='success' ORDER BY started DESC LIMIT 1)""",
+        (cutoff,),
+    )
+    keep = set()
+    for r in db.execute("SELECT info FROM price_events"):
+        row = json.loads(r[0])
+        for key in ("old_evidence", "new_evidence"):
+            if row[key]:
+                keep.add(row[key]["raw_sha256"])
+    for r in db.execute("SELECT price FROM price_observations WHERE removed=0"):
+        keep.add(json.loads(r[0])["evidence"]["raw_sha256"])
+    expired = (dt - timedelta(days=raw_days)).isoformat()
+    for r in db.execute(
+        "SELECT sha FROM source_fetches WHERE sha IS NOT NULL GROUP BY sha HAVING max(fetched_at)<?",
+        (expired,),
+    ):
+        sha = r[0]
+        if (
+            sha not in keep
+            and len(sha) == 64
+            and all(c in "0123456789abcdef" for c in sha)
+        ):
+            (root / "raw" / (sha + ".gz")).unlink(missing_ok=True)

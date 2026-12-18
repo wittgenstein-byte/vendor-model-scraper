@@ -1,0 +1,278 @@
+import asyncio
+import json
+import sys
+from copy import deepcopy
+from datetime import datetime
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from core.app import Busy, database, due, exclusive, run
+from core.history import broken, cleanup, latest, save
+from core.models import merge, validate
+from core.sources import (
+    ROOT,
+    SECRET,
+    Fetcher,
+    Replay,
+    Unavailable,
+    archive,
+    read_raw,
+    robots_allow,
+    vendors,
+)
+from web.app import create_app
+
+
+def test_scope():
+    assert list(vendors()) == ["google"]
+    for p in (ROOT / "tests/fixtures/google").glob("*.body"):
+        assert not SECRET.search(p.read_bytes())
+    assert robots_allow(
+        "User-agent: *\nDisallow: /docs\nUser-agent: VendorModelScraper\nAllow: /docs",
+        "/docs",
+    )
+    assert not robots_allow(
+        "User-agent: *\nDisallow: /docs/*\nAllow: /docs/safe", "/docs/a"
+    )
+    assert robots_allow(
+        "User-agent: *\nDisallow: /docs/*\nAllow: /docs/safe", "/docs/safe"
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["redirect", "403", "robots", "challenge", "retry", "500", "network"]
+)
+def test_fetcher_policy(case, tmp_path):
+    cfg = vendors()["google"]
+    source = cfg["sources"][0]
+    urls = []
+    waits = []
+
+    def respond(req):
+        urls.append(str(req.url))
+        assert req.headers["user-agent"] == "VendorModelScraper"
+        assert "cookie" not in req.headers
+        if req.url.path == "/robots.txt":
+            return httpx.Response(
+                200,
+                text="User-agent: *\nDisallow: /docs/"
+                if case == "robots"
+                else "User-agent: *\nAllow: /",
+            )
+        if case == "redirect":
+            return httpx.Response(
+                301, headers={"location": "https://untrusted.invalid/a"}
+            )
+        if case == "challenge":
+            return httpx.Response(200, text="<title>Just a moment</title>")
+        if case == "network":
+            raise httpx.ConnectError("DNS error")
+        if case == "retry":
+            if len(urls) < 4:
+                return httpx.Response(429, headers={"Set-Cookie": "a=b"})
+            return httpx.Response(200, text="OK")
+        return httpx.Response(int(case))
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        f = Fetcher(cfg, tmp_path, lambda info: None, client, waits.append)
+        with pytest.raises(Unavailable):
+            f.get(source, "https://aistudio.google.com/api/models")
+        assert not urls
+        if case == "retry":
+            assert f.get(source, source["url"]).text == "OK"
+            assert 1 in waits and 2 in waits
+        else:
+            with pytest.raises(Unavailable):
+                f.get(source, source["url"])
+    assert urls[0] == "https://aistudio.google.com/robots.txt"
+    assert all(url == source["url"] for url in urls[1:])
+    assert len(urls) == {"robots": 1, "retry": 4, "500": 5}.get(case, 2)
+
+
+def test_provenance(tmp_path):
+    cfg = vendors()["google"]
+    body = b"Example " + b"AIza" + b"y" * 35
+    sha, text, redacted = archive(tmp_path, body)
+    assert (
+        redacted
+        and "REDACTED" in text
+        and not SECRET.search(read_raw(tmp_path, sha).encode())
+    )
+    url = cfg["sources"][0]["url"]
+    good = {
+        "source_url": url,
+        "raw_sha256": sha,
+        "excerpt": "Example",
+        "method": "http_markdown",
+        "fetched_at": "2026-12-18",
+        "locator": "title",
+    }
+    for bad in (
+        None,
+        {**good, "source_url": "https://aistudio.google.com.evil.invalid/"},
+        {**good, "excerpt": "absent"},
+    ):
+        item = {
+            "model_id": "a",
+            "catalog": True,
+            "values": {
+                "category": "text",
+                "display_name": "Example",
+                "context_window": {"value": 10000},
+            },
+            "proof": {
+                "category": good,
+                "model_id": good,
+                "display_name": good,
+                "context_window": bad,
+            },
+        }
+        m = merge(
+            cfg,
+            [item],
+            {},
+            tmp_path,
+            {(sha, url, "2026-12-18", "http_markdown")},
+            "2026-12-18",
+        )[0]
+        assert m["context_window"] == {"status": "parse_failed"}
+        assert m["validation"]["result"] == "error"
+
+
+def test_adapter_broken_keeps_snapshot(tmp_path):
+    root = tmp_path / "offline"
+    assert run(root, fixture=True)["google"]["status"] == "success"
+
+    class BrokenReplay(Replay):
+        def get(self, source, url, ids=()):
+            doc = super().get(source, url, ids)
+            if source["id"] == "pricing":
+                doc.text = "# Price table missing"
+            return doc
+
+    def factory(cfg, dest, record):
+        return BrokenReplay(ROOT / "tests/fixtures/google", dest, record)
+
+    assert (
+        run(root, fixture=True, factory=factory)["google"]["status"] == "adapter_broken"
+    )
+    with database(root) as db:
+        _, ms = latest(db, "google")
+        assert "gemini-4-carbon" in ms
+        assert not db.execute(
+            "SELECT * FROM price_events WHERE event='removed'"
+        ).fetchall()
+        assert broken(list(ms.values())[:1] * 49, 100)
+        assert not broken(list(ms.values())[:1] * 50, 100)
+
+
+def test_price_history(tmp_path):
+    run(tmp_path, fixture=True)
+    with database(tmp_path) as db:
+        m = latest(db, "google")[1]["gemini-4-carbon"]
+        original = deepcopy(m)
+        m["prices"] = [next(p for p in m["prices"] if p["component"] == "input")]
+        m["model_id"] = "test"
+        for i, amount in enumerate(["5", "6", "6", "3", None, "3"]):
+            m["prices"][0]["amount_usd"] = amount or "3"
+            models = [m] if amount else []
+            save(
+                db,
+                str(i),
+                "example-ai",
+                models,
+                {} if i in (0, 5) else {"test": m},
+                f"2026-12-{i + 10}T00:00:00+00:00",
+            )
+        events = [
+            json.loads(r[0])
+            for r in db.execute(
+                "SELECT info FROM price_events WHERE vendor='example-ai' ORDER BY rowid"
+            )
+        ]
+        assert [e["event"] for e in events] == [
+            "added",
+            "increase",
+            "decrease",
+            "removed",
+            "restored",
+        ]
+        assert events[1]["change_pct"] == "20.00"
+        assert events[2]["last_seen_old_at"].startswith("2026-12-12")
+        assert events[1]["old_evidence"] and events[1]["new_evidence"]
+        sha = events[1]["old_evidence"]["raw_sha256"]
+        cleanup(db, tmp_path, "2029-01-01T00:00:00+00:00")
+        assert read_raw(tmp_path, sha)
+        assert (
+            db.execute(
+                "SELECT COUNT(*) FROM price_events WHERE event='scheduled'"
+            ).fetchone()[0]
+            > 0
+        )
+        for p in original["prices"]:
+            p["amount_usd"] = "99999"
+        validate(original, "2026-12-18", [])
+        assert original["validation"]["result"] == "error"
+        save(db, "bad", "invalid", [original], {}, "2026-12-19T00:00:00+00:00")
+        assert not db.execute(
+            "SELECT 1 FROM price_events WHERE run_id='bad'"
+        ).fetchone()
+
+
+def test_catchup(tmp_path):
+    with database(tmp_path) as db:
+        assert not due(db, datetime(2026, 12, 18, 5), "06:00")
+        assert due(db, datetime(2026, 12, 18, 6), "06:00")
+        db.execute("INSERT INTO auto_runs VALUES('2026-12-16','x')")
+        assert due(db, datetime(2026, 12, 18, 5), "06:00")
+        db.execute("INSERT INTO auto_runs VALUES('2026-12-18','y')")
+        assert not due(db, datetime(2026, 12, 18, 9), "06:00")
+    with exclusive(tmp_path), pytest.raises(Busy), exclusive(tmp_path):
+        pass
+
+
+def test_isolation_and_extensibility(tmp_path, monkeypatch):
+    cfg = vendors()["google"]
+    fake = {**cfg, "vendor": "example-ai", "display_name": "Demo"}
+    cfgs = {"example-ai": fake, "google": cfg}
+    from adapters.google import parse
+
+    monkeypatch.setitem(
+        sys.modules, "adapters.example-ai", SimpleNamespace(parse=parse)
+    )
+
+    def factory(config, root, record):
+        return Replay(ROOT / "tests/fixtures/google", root, record)
+
+    run(tmp_path, configs=cfgs, factory=factory)
+
+    def failure(config, root, record):
+        f = factory(config, root, record)
+        if config["vendor"] == "example-ai":
+
+            def offline(*args):
+                raise Unavailable("DNS")
+
+            f.get = offline
+        return f
+
+    result = run(tmp_path, configs=cfgs, factory=failure)
+    assert result["example-ai"]["status"] == "source_unavailable"
+    assert result["google"]["status"] == "success"
+
+    async def check_catalog():
+        app = create_app(tmp_path, configs=cfgs, schedule=False)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+        ) as client:
+            data = (await client.get("/catalog")).json()
+            assert data["vendors"]["example-ai"]["last"]["status"] == "success"
+            spoof = await client.get("/catalog", headers={"Host": "external.invalid"})
+            assert spoof.status_code == 400
+            assert (await client.post("/run")).status_code == 403
+            assert (await client.get("/raw/unknown")).status_code == 404
+            assert all(e["event"] != "removed" for e in data["events"])
+
+    asyncio.run(check_catalog())
