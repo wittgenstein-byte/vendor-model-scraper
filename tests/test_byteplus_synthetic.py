@@ -122,6 +122,21 @@ def test_byteplus_catalog_keeps_snapshot_suffix_and_checks_table_boundaries():
     assert exact["values"] == {"context_window": {"value": 256000}}
 
 
+def test_byteplus_compact_rows_keep_empty_columns_and_reset_on_new_header():
+    body = PRICE_HEADER + (
+        f"|{MID}|Standard|ap-southeast-1|input|USD 1||||||\n"
+        "||Standard|ap-southeast-1|output|USD 2||||||\n"
+        "|Model ID|Tier|Region|Component|Price|Price|\n"
+        "|---|---|---|---|---|---|\n"
+        f"|{MID}|Standard|ap-southeast-1|input|USD 3|USD 4|\n"
+    )
+    rows = parse("pricing", raw("pricing", body))
+    assert [(row["model_id"], row["prices"][0]["amount_usd"]) for row in rows] == [
+        (MID, "1"),
+        (MID, "2"),
+    ]
+
+
 def test_byteplus_api_defaults_and_damaged_thinking_cells():
     assert parse("thinking", raw("thinking", THINKING))[0]["thinking"][0] is True
     assert len(parse("thinking", raw("thinking", THINKING))) == 1
