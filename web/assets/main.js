@@ -9,7 +9,7 @@ import { mountTooltip } from "./js/tooltip.js";
 import { renderChangesView } from "./js/views/changes.js";
 import { renderDetailView } from "./js/views/detail.js";
 import { renderEventsView } from "./js/views/events.js";
-import { renderHomeView } from "./js/views/home.js";
+import { renderHomeView, renderOverviewResults } from "./js/views/home.js";
 import { MODEL_COLUMNS, renderModelsTable, renderModelsView } from "./js/views/models.js";
 import { renderRunsView } from "./js/views/runs.js";
 
@@ -71,9 +71,9 @@ function renderAlerts(state) {
     const missing = [];
     for (const [slug, v] of entries) {
       const last = db.runs.find((r) => r.vendor === slug);
-      if (!last) {
+      if (!v.last && (!last || last.status === "running" || last.status === "success")) {
         missing.push(v.name);
-      } else if (last.status !== "success" && last.status !== "running") {
+      } else if (last && last.status !== "success" && last.status !== "running") {
         notices.push(
           `<div class="notice">${esc(v.name)} · ${esc(label(last.status))}` +
             (v.last
@@ -122,16 +122,19 @@ function renderChrome(state) {
     eyebrowEl.textContent = db.demo
       ? `ข้อมูลทดสอบ · Phase 0${vendorNames.length > 1 ? ` · ${vendorNames.length} ผู้ให้บริการ` : ""}`
       : vendorNames.length > 1
-        ? `ทะเบียนโมเดล (${vendorNames.length} ผู้ให้บริการ) · ${vendorNames.join(" · ")}`
+        ? `เปิดดึงข้อมูล ${vendorNames.length} ราย · ${vendorNames.join(" · ")}`
         : "ทะเบียนโมเดล / " + vendorNames.join(", ");
   }
   const busy = Boolean(
     state.refreshing || db?.busy || db?.runs?.some((r) => r.status === "running"),
   );
   if (refreshEl) {
-    refreshEl.disabled = busy;
+    const inactive = state.filters.vendor && !db?.vendors?.[state.filters.vendor];
+    refreshEl.disabled = Boolean(busy || inactive);
     refreshEl.textContent = busy
       ? "กำลังดึงข้อมูล…"
+      : inactive
+        ? "ปิดการดึงข้อมูล"
       : db?.demo
         ? "รันชุดทดสอบ"
         : state.filters.vendor
@@ -177,6 +180,17 @@ function renderApp() {
   if (result.titleHtml != null && $("title")) $("title").innerHTML = result.titleHtml;
   if (result.eyebrowHtml != null && $("eyebrow")) $("eyebrow").innerHTML = result.eyebrowHtml;
   viewEl.innerHTML = result.bodyHtml;
+}
+
+function patchOverviewResults() {
+  const state = store.get();
+  const slot = document.querySelector('[data-slot="overview-results"]');
+  if (!slot) return;
+  renderChrome(state);
+  const ctx = buildRenderContext(state.catalog, []);
+  slot.innerHTML = renderIsolated("ภาพรวม", () => renderOverviewResults(state, ctx), {
+    onError: logBoundaryError,
+  });
 }
 
 function patchModelsTable() {
@@ -228,6 +242,7 @@ async function load() {
 
 async function handleRefresh() {
   const state = store.get();
+  if (state.filters.vendor && !state.catalog?.vendors?.[state.filters.vendor]) return;
   store.setRefreshing(true);
   store.setActionError(null);
   renderChrome(store.get());
@@ -261,6 +276,18 @@ document.addEventListener("click", (ev) => {
     return;
   }
   const state = store.get();
+  if (action === "overview-insight" || action === "overview-page") {
+    if (action === "overview-insight") {
+      store.setFilter("insight", state.filters.insight === key ? "" : key);
+    } else {
+      store.stepPage("overview", key === "next" ? 1 : -1);
+    }
+    patchOverviewResults();
+    const replacement = document.querySelector(`[data-action="${action}"][data-key="${key}"]`);
+    if (replacement?.disabled || !replacement) $("query")?.focus();
+    else replacement.focus();
+    return;
+  }
   const table = state.tables[btn.dataset.table];
   if (action === "csv") {
     if (table) downloadCsv(table, { vendor: state.filters.vendor });
@@ -276,7 +303,14 @@ document.addEventListener("click", (ev) => {
 
 document.addEventListener("change", (ev) => {
   const el = ev.target;
-  if (el.dataset?.filter) store.setFilter(el.dataset.filter, el.value);
+  if (el.dataset?.filter) {
+    store.setFilter(el.dataset.filter, el.value);
+    if (store.get().page === "home") {
+      if (el.dataset.filter === "vendor") renderChrome(store.get());
+      patchOverviewResults();
+      return;
+    }
+  }
   else if (el.dataset?.col) store.toggleColumn(el.dataset.col, el.checked);
   else return;
   renderApp();
@@ -285,7 +319,8 @@ document.addEventListener("change", (ev) => {
 document.addEventListener("input", (ev) => {
   if (ev.target?.id !== "query") return;
   store.setSearchQuery(ev.target.value);
-  patchModelsTable();
+  if (store.get().page === "home") patchOverviewResults();
+  else patchModelsTable();
 });
 
 const refreshBtn = $("refresh");

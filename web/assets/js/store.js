@@ -45,6 +45,9 @@ export function createStore() {
     page: "home",
     params: "",
     filters: {},
+    overviewFilters: {},
+    overviewPage: 0,
+    detailBack: "models",
     pageIdx: {},
     sorting: {},
     visibleCols: null,
@@ -61,10 +64,17 @@ export function createStore() {
       state.loadError = null;
     },
     setRoute({ page, params, filters }) {
+      if (state.page === "home" && page !== "home") {
+        state.overviewFilters = { ...state.filters };
+        state.overviewPage = state.pageIdx.overview || 0;
+      }
+      if (page === "detail" && state.page !== "detail") {
+        state.detailBack = state.page === "home" ? "home" : "models";
+      }
       state.page = page;
       state.params = params;
-      state.filters = { ...filters };
-      state.pageIdx = {};
+      state.filters = page === "home" ? { ...state.overviewFilters, ...filters } : { ...filters };
+      state.pageIdx = page === "home" && !filters.vendor ? { overview: state.overviewPage } : {};
       state.sorting = {};
     },
     setFilter(key, value) {

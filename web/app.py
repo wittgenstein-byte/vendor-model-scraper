@@ -15,6 +15,16 @@ from core.sources import ROOT, read_raw, trusted, vendors
 
 def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
     configs = vendors() if configs is None else configs
+    # The directory is display-only. Only configs can be passed to run().
+    directory = {
+        slug: {"name": cfg["display_name"], "mode": "disabled"}
+        for slug, cfg in vendors(include_disabled=True).items()
+    }
+    references = json.loads((ROOT / "web/references.json").read_text("utf-8"))
+    for slug, entry in references.items():
+        directory[slug] = {**entry, "mode": "reference_only"}
+    for slug, cfg in configs.items():
+        directory[slug] = {"name": cfg["display_name"], "mode": "enabled"}
     templates = Jinja2Templates(directory=ROOT / "web")
     stop = threading.Event()
     pending = threading.Lock()
@@ -99,6 +109,7 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
     @app.get("/catalog")
     def catalog():
         payload = {
+            "directory": directory,
             "vendors": {},
             "models": [],
             "runs": [],

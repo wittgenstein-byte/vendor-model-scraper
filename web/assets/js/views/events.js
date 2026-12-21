@@ -71,7 +71,7 @@ export function renderEventsView(state, ctx) {
       }),
     )
     .join("");
-  const bar = renderFilterBar(extra, true, { filters, vendors: db.vendors });
+  const bar = renderFilterBar(extra, true, { filters, vendors: db.directory ?? db.vendors });
   const body = renderIsolated(
     "เหตุการณ์ราคา",
     () =>

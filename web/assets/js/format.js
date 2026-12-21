@@ -18,6 +18,19 @@ const THAI_DATE = new Intl.DateTimeFormat("th-TH", {
   hour: "2-digit",
   minute: "2-digit",
 });
+const SHUTDOWN_MONTH = new Intl.DateTimeFormat("th-TH", {
+  calendar: "gregory",
+  timeZone: "UTC",
+  month: "short",
+  year: "numeric",
+});
+const SHUTDOWN_DAY = new Intl.DateTimeFormat("th-TH", {
+  calendar: "gregory",
+  timeZone: "UTC",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+});
 const MONEY = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 
 const ESC_MAP = Object.freeze({
@@ -46,6 +59,16 @@ export function formatThaiDate(input) {
   const parsed = new Date(input);
   if (Number.isNaN(parsed.getTime())) return String(input);
   return THAI_DATE.format(parsed) + " น. (ไทย)";
+}
+
+export function formatShutdownDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}(?:-\d{2})?$/.test(value)) return value;
+  const hasDay = value.length === 10;
+  const date = new Date((hasDay ? value : value + "-01") + "T00:00:00Z");
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, value.length) !== value) {
+    return value;
+  }
+  return (hasDay ? SHUTDOWN_DAY : SHUTDOWN_MONTH).format(date);
 }
 
 export function toThaiYmd(input) {

@@ -82,7 +82,7 @@ button:disabled {
 .primary {
   background: var(--green);
   border-color: var(--green);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
   padding: 10px 19px;
 }
@@ -106,7 +106,7 @@ input[type="search"] {
   top: 8px;
   z-index: var(--z-skip);
   background: var(--green);
-  color: #fff;
+  color: var(--on-accent);
   padding: 8px 14px;
   border-radius: 7px;
   font-weight: 600;

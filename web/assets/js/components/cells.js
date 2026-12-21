@@ -8,6 +8,7 @@ import {
   formatFieldValue,
   formatReasoningSummary,
   formatRegion,
+  formatShutdownDate,
   formatThaiDate,
   formatTier,
   formatUnit,
@@ -74,12 +75,8 @@ export function deprecationCell(field, value, evidence, allowedDomains) {
       sources: sources.map((item) => item?.evidence).filter(Boolean),
     };
   }
-  return cell(
-    value.value,
-    evidence,
-    value.value,
-    renderEvidenceLink(value.value, evidence, allowedDomains),
-  );
+  const display = formatShutdownDate(value.value);
+  return cell(value.value, evidence, display, renderEvidenceLink(display, evidence, allowedDomains));
 }
 
 export function cutoffCell(value, evidence, allowedDomains, reason, previous) {

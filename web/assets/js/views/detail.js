@@ -21,15 +21,17 @@ import { renderEventsTable } from "./events.js";
 export function renderDetailView(state, ctx) {
   const db = state.catalog;
   const m = db.models.find((item) => refKey(item) === state.params);
+  const eyebrowHtml = state.detailBack === "home"
+    ? '<a href="#home">← ภาพรวม</a>'
+    : '<a href="#models">← ตารางโมเดล</a>';
   if (!m) {
     return {
-      eyebrowHtml: '<a href="#models">← ตารางโมเดล</a>',
+      eyebrowHtml,
       bodyHtml: "<p>ไม่พบโมเดลนี้ในข้อมูลล่าสุด</p>",
     };
   }
   const allowed = ctx.domainsOf(m.vendor);
   const titleHtml = renderEvidenceLink(m.display_name, m.provenance?.display_name, allowed);
-  const eyebrowHtml = '<a href="#models">← ตารางโมเดล</a>';
 
   const specsHtml = renderIsolated(
     "ข้อมูลโมเดล",

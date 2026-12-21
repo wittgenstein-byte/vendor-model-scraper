@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Model Ledger · ทะเบียนโมเดล</title>
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+<script src="/assets/theme.js"></script>
 <link rel="stylesheet" href="/assets/style.css">
 <script type="module" src="/assets/main.js"></script>
 </head>
@@ -18,7 +19,20 @@
 </aside>
 <main id="main-content" class="workspace">
 <header class="workspace-header"><div><span id="eyebrow">ทะเบียนโมเดล</span><h1 id="title">ภาพรวม</h1></div>
-<div class="actions"><span id="freshness"></span><button type="button" class="primary" id="refresh">ดึงข้อมูล</button></div></header>
+<div class="actions"><span id="freshness"></span>
+<details id="theme" class="theme-switcher" data-mode="system">
+<summary aria-label="ธีม" title="ธีมตามระบบ">
+<svg data-icon="system" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+<svg data-icon="light" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+<svg data-icon="dark" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 15.4A9 9 0 0 1 8.6 3.1 9 9 0 1 0 20.9 15.4Z"/></svg>
+</summary>
+<div class="theme-options" role="group" aria-label="เลือกธีม">
+<button type="button" data-theme-option="system" aria-pressed="true">ธีมตามระบบ</button>
+<button type="button" data-theme-option="light" aria-pressed="false">ธีมสว่าง</button>
+<button type="button" data-theme-option="dark" aria-pressed="false">ธีมมืด</button>
+</div>
+</details>
+<button type="button" class="primary" id="refresh">ดึงข้อมูล</button></div></header>
 <div id="alert" role="status" aria-live="polite"></div><div id="view">กำลังอ่านข้อมูล…</div>
 </main>
 <div id="tooltip" role="tooltip" hidden></div>

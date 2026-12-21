@@ -1,12 +1,21 @@
 import { esc, formatComponent, label, toThaiYmd } from "../format.js";
 
+export function vendorStatus(mode) {
+  if (mode === "reference_only") return "เอกสารอ้างอิงเท่านั้น";
+  return mode === "enabled" ? "เปิดใช้งาน" : "ปิดการดึงข้อมูล";
+}
+
+function vendorLabel(vendor, slug) {
+  return vendor?.mode ? `${vendor.name} · ${vendorStatus(vendor.mode)}` : vendor?.name || slug;
+}
+
 export function renderSelect(key, title, values, { filters = {}, vendors = {} } = {}) {
   const unique = [...new Set(values)];
   const options = unique
     .map((v) => {
       const display =
         key === "vendor"
-          ? vendors[v]?.name || v
+          ? vendorLabel(vendors[v], v)
           : key === "run_id"
             ? String(v).slice(0, 8)
             : key === "component"

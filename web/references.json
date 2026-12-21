@@ -1,0 +1,12 @@
+{
+  "alibaba": {
+    "name": "Alibaba Cloud Model Studio",
+    "models": "https://www.alibabacloud.com/help/en/model-studio/text-generation-model.md",
+    "pricing": "https://www.alibabacloud.com/help/en/model-studio/model-pricing.md"
+  },
+  "byteplus": {
+    "name": "BytePlus ModelArk",
+    "models": "https://docs.byteplus.com/docs/en/modelark/model-list.md",
+    "pricing": "https://docs.byteplus.com/docs/en/modelark/model-pricing.md"
+  }
+}

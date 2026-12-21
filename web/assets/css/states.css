@@ -60,3 +60,41 @@
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   overflow-wrap: anywhere;
 }
+
+.tag::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-inline-end: 6px;
+  vertical-align: 0.08em;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+.tag.preview,
+.tag.running {
+  background: var(--info-bg);
+  color: var(--info-ink);
+}
+
+.tag.deprecated {
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+}
+
+.tag.retired {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+
+.tag.unknown,
+.tag.not_applicable,
+.tag.not_published {
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+
+:root[data-theme="dark"] .tag::before {
+  box-shadow: 0 0 6px color-mix(in srgb, currentColor 55%, transparent);
+}
