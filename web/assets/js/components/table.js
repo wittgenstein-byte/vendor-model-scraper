@@ -6,6 +6,10 @@ const NUMERIC_COLS = new Set([
   "input",
   "output",
   "cache_read",
+  "amount_usd",
+  "old_amount_usd",
+  "new_amount_usd",
+  "change_pct",
   "context_window",
   "max_input_tokens",
   "max_output_tokens",
@@ -13,6 +17,7 @@ const NUMERIC_COLS = new Set([
 
 const WRAP_COLS = new Set([
   "condition",
+  "basis_evidence",
   "value",
   "raw_value",
   "old_value",

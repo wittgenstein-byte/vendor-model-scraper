@@ -1,4 +1,14 @@
-import { esc, formatThaiDate, money, toThaiYmd, txt } from "../format.js";
+import {
+  esc,
+  formatComponent,
+  formatConditionText,
+  formatRegion,
+  formatThaiDate,
+  formatTier,
+  formatUnit,
+  money,
+  toThaiYmd,
+} from "../format.js";
 import { renderSelect } from "./filters.js";
 
 export function renderPriceChart(events, { filters = {}, vendors = {} } = {}) {
@@ -8,7 +18,13 @@ export function renderPriceChart(events, { filters = {}, vendors = {} } = {}) {
     if (!e || e.event === "scheduled") continue;
     const ts = Date.parse(e.detected_at);
     if (!Number.isFinite(ts)) continue;
-    const key = [e.component, e.service_tier, e.unit, e.region, txt(e.condition)]
+    const key = [
+      formatComponent(e.component),
+      formatTier(e.service_tier),
+      formatUnit(e.unit),
+      formatRegion(e.region),
+      formatConditionText(e.condition, { compact: true }),
+    ]
       .filter(Boolean)
       .join(" · ");
     if (!groups.has(key)) groups.set(key, []);

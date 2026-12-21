@@ -1,0 +1,34 @@
+[
+  {
+    "url": "https://api-docs.deepseek.com/quick_start/pricing.md",
+    "sha256": "e5f18d857630b2fbd0379a2ef805c298bf95f1cdcdaa20d46616a71958022f66",
+    "file": "pricing.md.gz",
+    "utc": "2026-12-18T04:13:14.7275645Z",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://api-docs.deepseek.com/guides/thinking_mode.md",
+    "sha256": "0490b19f20c9b0e68c1a1276a72af5356a29aa395d43839309ff2c99dacc47d8",
+    "file": "thinking_mode.md.gz",
+    "utc": "2026-12-18T04:13:16.2385386Z",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://api-docs.deepseek.com/api/create-chat-completion.md",
+    "sha256": "345fcd06e919b1614a841c6cf88b65c8a84a71c9193e7ee0cd80479c21825c43",
+    "file": "create-chat-completion.md.gz",
+    "utc": "2026-12-18T04:13:17.7415351Z",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://api-docs.deepseek.com/updates.md",
+    "sha256": "a444f357e2b04fa6073af063a4591abac3df17c4acd81d3243b51f33dcbe8e36",
+    "file": "updates.md.gz",
+    "utc": "2026-12-18T04:13:19.3526433Z",
+    "status": 200,
+    "redacted": false
+  }
+]

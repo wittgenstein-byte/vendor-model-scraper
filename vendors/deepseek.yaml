@@ -1,0 +1,25 @@
+vendor: deepseek
+display_name: DeepSeek API
+enabled: false
+official_domains: [api-docs.deepseek.com]
+token_abbrev_base: 1024
+not_published: [max_input_tokens, knowledge_cutoff]
+pricing_scope: {tier: standard, billing_tier: paid, region: null}
+sources:
+  - id: pricing
+    url: https://api-docs.deepseek.com/quick_start/pricing.md
+    method: http_markdown
+    provides: [model_id, display_name, category, lifecycle, aliases, context_window, max_output_tokens, prices]
+    required: true
+  - id: thinking
+    url: https://api-docs.deepseek.com/guides/thinking_mode.md
+    method: http_markdown
+    provides: [reasoning]
+  - id: chat_completion
+    url: https://api-docs.deepseek.com/api/create-chat-completion.md
+    method: http_markdown
+    provides: [max_output_tokens_default, max_output_tokens_by_mode]
+  - id: updates
+    url: https://api-docs.deepseek.com/updates.md
+    method: http_markdown
+    provides: [aliases, lifecycle]

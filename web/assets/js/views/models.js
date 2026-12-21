@@ -3,7 +3,16 @@ import { buildRow, cell, fieldCell } from "../components/cells.js";
 import { matchesFilters, renderFilterBar, renderSelect } from "../components/filters.js";
 import { renderTable } from "../components/table.js";
 import { FIELD_NAMES } from "../constants.js";
-import { detailHash, esc, money, muted, renderEvidenceLink, tag } from "../format.js";
+import {
+  detailHash,
+  esc,
+  formatTimeWindow,
+  money,
+  muted,
+  normalizeEvidenceList,
+  renderEvidenceLink,
+  tag,
+} from "../format.js";
 import { resolveReferenceDay } from "../schema.js";
 
 export const MODEL_COLUMNS = Object.freeze([
@@ -54,7 +63,7 @@ export function renderModelsTable(state, ctx) {
           (p) =>
             p.component === k &&
             p.service_tier === scope.tier &&
-            p.region === scope.region &&
+            (p.region ?? null) === (scope.region ?? null) &&
             (!scope.billing_tier || p.condition?.billing_tier === scope.billing_tier) &&
             !p.condition?.promotion &&
             !p.condition?.modality &&
@@ -62,22 +71,41 @@ export function renderModelsTable(state, ctx) {
             (!p.effective_to || p.effective_to >= day),
         );
         const good = matched.filter((a) => a.status === "ok");
-        const refs = () => good
-          .map((a) => {
-            const tags = [a.condition?.prompt_tokens, a.condition?.time_window].filter(Boolean);
-            return renderEvidenceLink(
-              "$" + money(a.amount_usd) + (tags.length ? ` (${tags.join(", ")})` : ""),
-              a.evidence,
-              allowed,
-            );
-          })
-          .join("<br>");
-        row.cells[k] = cell(
-          good.map((a) => a.amount_usd).join(" | "),
-          good[0]?.evidence,
-          null,
-          good.length ? refs : muted(matched.length ? matched[0].status : "—"),
-        );
+        const refs = () =>
+          `<div class="price-stack">` +
+          good
+            .map((a) => {
+              const tags = [
+                a.condition?.prompt_tokens,
+                formatTimeWindow(a.condition?.time_window),
+              ].filter(Boolean);
+              const extraTip = a.condition?.time_window_schedule
+                ? `ตารางเวลา: ${a.condition.time_window_schedule}`
+                : "";
+              return (
+                `<span class="price-line">` +
+                renderEvidenceLink(
+                  "$" + money(a.amount_usd) + (tags.length ? ` (${tags.join(", ")})` : ""),
+                  a.evidence,
+                  allowed,
+                  extraTip,
+                ) +
+                `</span>`
+              );
+            })
+            .join("") +
+          `</div>`;
+        row.cells[k] = {
+          ...cell(
+            good.map((a) => a.amount_usd).join(" | "),
+            good[0]?.evidence,
+            null,
+            good.length ? refs : muted(matched.length ? matched[0].status : "—"),
+          ),
+          sources: good
+            .flatMap((a) => [a.evidence, ...normalizeEvidenceList(a.basis_evidence)])
+            .filter(Boolean),
+        };
       }
       row.cells.validation = cell(
         m.validation.result,

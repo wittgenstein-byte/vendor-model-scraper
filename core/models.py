@@ -15,6 +15,7 @@ FIELDS = (
     "knowledge_cutoff",
     "reasoning",
 )
+TOKEN_FIELDS = ("context_window", "max_input_tokens", "max_output_tokens")
 SHUTDOWN_FIELDS = ("earliest_shutdown_date", "confirmed_shutdown_date")
 DEPRECATION_FIELDS = (*SHUTDOWN_FIELDS, "replacement_models")
 META = ("display_name", "category", "aliases", "lifecycle")
@@ -187,6 +188,16 @@ def merge_deprecation(key, rows, missing, verified, provenance):
     return {"status": "source_unavailable" if key in missing else "parse_failed"}
 
 
+def comparable_value(value):
+    if isinstance(value, dict):
+        return {
+            k: v
+            for k, v in value.items()
+            if k != "raw" and not (k == "approximate" and v is False)
+        }
+    return value
+
+
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -246,6 +257,7 @@ def validate(model, day, issues):
     if context is not None:
         check(1000 <= context <= 20000000, 7, "context window นอกช่วง")
         limits = [model[f].get("value") for f in FIELDS[1:3]]
+        limits.append(model.get("max_output_tokens_default"))
         limits.extend(model["max_output_tokens"].get("by_mode", {}).values())
         check(
             all(n <= context for n in limits if n is not None),
@@ -400,14 +412,33 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
                     key in config.get("not_published", ()),
                 )
                 continue
-            choices = []
+            verified_rows = []
             for row in ranked:
                 if key not in row.get("values", {}):
                     continue
                 value = row["values"][key]
                 e = row.get("proof", {}).get(key)
-                if verified(e) and value not in [c["value"] for c in choices]:
-                    choices.append({"value": value, "evidence": e})
+                if verified(e):
+                    verified_rows.append({"value": value, "evidence": e})
+            if key in TOKEN_FIELDS and any(
+                c["value"].get("value") is not None and not c["value"].get("approximate")
+                for c in verified_rows
+            ):
+                verified_rows = [
+                    c
+                    for c in verified_rows
+                    if not (
+                        c["value"].get("value") is not None
+                        and c["value"].get("approximate")
+                    )
+                ]
+            choices = []
+            seen_values = []
+            for candidate in verified_rows:
+                norm = comparable_value(candidate["value"])
+                if norm not in seen_values:
+                    seen_values.append(norm)
+                    choices.append(candidate)
             if choices:
                 best = choices[0]
                 m["provenance"][key] = best["evidence"]
@@ -462,7 +493,7 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
             m["max_output_tokens_default"] = out["default"]
         if "by_mode" in out:
             m["max_output_tokens_by_mode"] = out["by_mode"]
-        for r in rows:
+        for r in ranked:
             if "reasoning_always_on" in r and m["reasoning"]["status"] == "ok":
                 always_on, proof = r["reasoning_always_on"]
                 if verified(proof):
@@ -473,6 +504,21 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
                 if verified(proof) and default in m["reasoning"].get("levels", []):
                     m["reasoning"]["default"] = default
                     m["provenance"]["reasoning.default"] = proof
+            if (
+                "max_output_default" in r
+                and out["status"] == "ok"
+                and "default" not in out
+            ):
+                default, proof = r["max_output_default"]
+                if (
+                    isinstance(default, int)
+                    and not isinstance(default, bool)
+                    and default > 0
+                    and verified(proof)
+                ):
+                    out["default"] = default
+                    m["max_output_tokens_default"] = default
+                    m["provenance"]["max_output_tokens_default"] = proof
             for name, info in r.get("modes", {}).items():
                 if out["status"] == "ok" and verified(info["evidence"]):
                     out.setdefault("by_mode", {})[name] = info["value"]

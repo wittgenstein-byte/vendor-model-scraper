@@ -2,10 +2,19 @@ import { DATE_FIELDS } from "../constants.js";
 import {
   detailsLink,
   esc,
+  formatComponent,
+  formatConditionHtml,
+  formatConditionText,
+  formatFieldValue,
+  formatReasoningSummary,
+  formatRegion,
   formatThaiDate,
+  formatTier,
+  formatUnit,
   label,
   money,
   muted,
+  normalizeEvidenceList,
   refKey,
   renderEvidenceLink,
   tag,
@@ -129,24 +138,54 @@ export function fieldCell(model, key, allowedDomains) {
       : e;
     return cutoffCell(v, evidence, allowedDomains, model?.cutoff_reason);
   }
+  if (v?.status === "conflict" && Array.isArray(v.choices) && v.choices.length > 0) {
+    const items = v.choices.map((choice) => ({
+      text: formatFieldValue(key, choice?.value),
+      proof: choice?.evidence || null,
+    }));
+    const csvValue = [v.status, ...items.map((item) => item.text).filter(Boolean)].join(" | ");
+    const html = () =>
+      muted(v.status) +
+      "<br>" +
+      items
+        .map((item) => renderEvidenceLink(item.text || "—", item.proof, allowedDomains))
+        .join("<br>");
+    return {
+      ...cell(csvValue, null, null, html),
+      sources: items.map((item) => item.proof).filter(Boolean),
+    };
+  }
   if (v?.status && v.status !== "ok") {
     return cell(v.status, null, null, muted(v.status));
   }
   if (key === "reasoning") {
-    const levels = Array.isArray(v?.levels) ? v.levels.join(", ") : "";
-    return cell(
-      levels + (v?.default ? ` · ${v.default} (ค่าเริ่มต้น)` : ""),
-      e,
-    );
+    const summary = formatReasoningSummary(v);
+    return cell(summary, e, summary);
   }
   if (v?.value != null) {
-    return cell(
-      v.value,
-      e,
+    const display =
       (v.approximate ? "≈ " : "") +
-        money(v.value) +
-        (v.by_mode?.long_decode ? " (long decode)" : ""),
-    );
+      money(v.value) +
+      (v.by_mode?.long_decode ? " (long decode)" : "");
+    if (key === "max_output_tokens" && v.default != null && v.default !== v.value) {
+      const defaultProof = model?.provenance?.max_output_tokens_default || null;
+      const defaultText = `ค่าเริ่มต้น ${money(v.default)}`;
+      const html = () =>
+        renderEvidenceLink(display, e, allowedDomains) +
+        `<br><small class="cell-sub">${
+          defaultProof
+            ? renderEvidenceLink(defaultText, defaultProof, allowedDomains)
+            : esc(defaultText)
+        }</small>`;
+      return {
+        ...cell(v.value, e, display, html),
+        sources: [e, defaultProof].filter(Boolean),
+      };
+    }
+    return cell(v.value, e, display);
+  }
+  if (v?.status === "ok" && v.raw != null) {
+    return cell(v.raw, e, v.raw);
   }
   return cell(Array.isArray(v) ? v.join(", ") : v, e);
 }
@@ -159,9 +198,29 @@ export function buildRow(obj, keys, proof = {}, ctx = {}) {
 
   for (const k of keys) {
     const v = obj[k];
+    if (k === "condition" && v && typeof v === "object") {
+      const condText = formatConditionText(v);
+      const basisList = normalizeEvidenceList(obj.basis_evidence);
+      cells[k] = {
+        ...cell(
+          condText,
+          proofs[k],
+          condText,
+          () => formatConditionHtml(v, proofs[k], allowedDomains, basisList),
+        ),
+        sources: [proofs[k], ...basisList].filter(Boolean),
+      };
+      continue;
+    }
+
     let display = txt(v);
     let html = null;
 
+    if (k === "vendor" && v != null && ctx.vendorName) display = ctx.vendorName(v);
+    if (k === "component" && v) display = formatComponent(v);
+    if (k === "service_tier" && v) display = formatTier(v);
+    if (k === "unit" && v) display = formatUnit(v);
+    if (k === "region" && v) display = formatRegion(v);
     if (DATE_FIELDS.includes(k)) display = formatThaiDate(v);
     if ((k === "status" || k === "validation") && typeof v === "string") {
       html = tag(v === "ok" ? "pass" : v);

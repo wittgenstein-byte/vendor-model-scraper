@@ -11,7 +11,9 @@ export function safeDecode(value) {
 
 export function parseRouteHash(hash, catalog, nowMs = Date.now()) {
   const raw = String(hash || "").replace(/^#/, "");
-  const [rawPage, rawParam] = raw.split("/");
+  const slashIdx = raw.indexOf("/");
+  const rawPage = slashIdx === -1 ? raw : raw.slice(0, slashIdx);
+  const rawParam = slashIdx === -1 ? "" : raw.slice(slashIdx + 1);
   const page = Object.hasOwn(PAGE_NAMES, rawPage) ? rawPage : "home";
   const params = safeDecode(rawParam);
   const filters = {};

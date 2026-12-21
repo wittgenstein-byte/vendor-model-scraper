@@ -6,11 +6,15 @@ import { DEPRECATION_FIELDS, FIELD_NAMES } from "../constants.js";
 import {
   esc,
   explainValidation,
+  formatBudgetRange,
+  formatFieldValue,
+  formatReasoningAliases,
+  formatReasoningControl,
   money,
   muted,
+  normalizeEvidenceList,
   refKey,
   renderEvidenceLink,
-  txt,
 } from "../format.js";
 import { renderEventsTable } from "./events.js";
 
@@ -52,20 +56,79 @@ export function renderDetailView(state, ctx) {
         }
       }
       if (m.reasoning?.status === "ok") {
-        entries.push(["Thinking control", cell(m.reasoning.control, m.provenance?.reasoning)]);
-      }
-      if (m.reasoning?.always_on) {
-        entries.push(["Thinking", cell("always_on", m.provenance?.["reasoning.always_on"] || m.provenance?.reasoning)]);
+        if (m.reasoning.control) {
+          entries.push([
+            "Thinking control",
+            cell(
+              m.reasoning.control,
+              m.provenance?.reasoning,
+              formatReasoningControl(m.reasoning.control),
+            ),
+          ]);
+        }
+        if (m.reasoning.always_on) {
+          entries.push([
+            "Thinking mode",
+            cell(
+              "always_on",
+              m.provenance?.["reasoning.always_on"] || m.provenance?.reasoning,
+              "เปิดตลอด (always_on)",
+            ),
+          ]);
+        }
+        if (m.reasoning.toggle_supported) {
+          entries.push([
+            "Thinking toggle",
+            cell(
+              "toggle_supported",
+              m.provenance?.["reasoning.toggle_supported"] || m.provenance?.reasoning,
+              "เปิด/ปิดโหมดคิดได้",
+            ),
+          ]);
+        }
+        if (
+          m.reasoning.aliases &&
+          typeof m.reasoning.aliases === "object" &&
+          Object.keys(m.reasoning.aliases).length
+        ) {
+          const aliasText = formatReasoningAliases(m.reasoning.aliases);
+          entries.push([
+            "Thinking aliases",
+            cell(
+              aliasText,
+              m.provenance?.["reasoning.aliases"] || m.provenance?.reasoning,
+              aliasText,
+            ),
+          ]);
+        }
+        if (m.reasoning.budget_range) {
+          const budgetText = formatBudgetRange(m.reasoning.budget_range);
+          entries.push([
+            "Thinking budget",
+            cell(
+              budgetText,
+              m.provenance?.["reasoning.budget_range"] || m.provenance?.reasoning,
+              budgetText,
+            ),
+          ]);
+        }
       }
       if (m.price_reason) {
         entries.push(["V-13", cell("missing_pair")]);
       }
-      if (m.reasoning?.budget_range) {
-        entries.push(["Thinking budget", cell(txt(m.reasoning.budget_range), m.provenance?.reasoning)]);
+      if (m.max_output_tokens_default != null) {
+        entries.push([
+          FIELD_NAMES.max_output_tokens_default,
+          cell(
+            m.max_output_tokens_default,
+            m.provenance?.max_output_tokens_default || m.provenance?.max_output_tokens,
+            money(m.max_output_tokens_default),
+          ),
+        ]);
       }
       for (const [mode, v] of Object.entries(m.max_output_tokens_by_mode || {})) {
         entries.push([
-          mode,
+          `Max output · ${mode}`,
           cell(
             v,
             m.provenance?.["max_output_tokens_by_mode." + mode] || m.provenance?.max_output_tokens,
@@ -75,7 +138,8 @@ export function renderDetailView(state, ctx) {
       }
       for (const k of ["context_window", "max_input_tokens", "max_output_tokens", "reasoning"]) {
         for (const c of m[k]?.choices || []) {
-          entries.push([FIELD_NAMES[k] + " · หลักฐาน", cell(txt(c.value), c.evidence)]);
+          const formatted = formatFieldValue(k, c.value);
+          entries.push([FIELD_NAMES[k] + " · หลักฐาน", cell(formatted, c.evidence, formatted)]);
         }
       }
       const cutoff = m.knowledge_cutoff || {};
@@ -141,36 +205,73 @@ export function renderDetailView(state, ctx) {
     { onError: ctx.onError },
   );
 
-  const pkeys = [
-    "component",
-    "service_tier",
-    "amount_usd",
-    "unit",
-    "condition",
-    "region",
-    "effective_from",
-    "effective_to",
-    "raw_label",
-    "raw_unit",
-    "raw_value",
-    "free_tier",
-    "status",
-  ];
   const pricesHtml = renderIsolated(
     "ราคาและเงื่อนไข",
     () => {
-      const prices = m.prices
-        .flatMap((p) => [p, ...(p.choices || [])])
-        .map((p) => {
-          const r = buildRow(
-            { ...p, vendor: m.vendor },
-            pkeys,
-            Object.fromEntries(pkeys.filter((k) => k !== "status").map((k) => [k, p.evidence])),
-            ctx,
-          );
-          if (p.status !== "ok") r.cells.amount_usd = cell(p.status, null, null, muted(p.status));
-          return r;
-        });
+      const allPrices = m.prices.flatMap((p) => [p, ...(p.choices || [])]);
+      const hasBasis = allPrices.some((p) => normalizeEvidenceList(p?.basis_evidence).length > 0);
+      const pkeys = [
+        "component",
+        "service_tier",
+        "amount_usd",
+        "unit",
+        "condition",
+        ...(hasBasis ? ["basis_evidence"] : []),
+        "region",
+        "effective_from",
+        "effective_to",
+        "raw_label",
+        "raw_unit",
+        "raw_value",
+        "free_tier",
+        "status",
+      ];
+      const prices = allPrices.map((p) => {
+        const basisList = normalizeEvidenceList(p.basis_evidence);
+        const r = buildRow(
+          { ...p, vendor: m.vendor },
+          pkeys,
+          Object.fromEntries(
+            pkeys
+              .filter((k) => k !== "status" && k !== "basis_evidence")
+              .map((k) => [k, p.evidence]),
+          ),
+          ctx,
+        );
+        if (hasBasis) {
+          if (basisList.length) {
+            const basisText = basisList
+              .map((ev) => ev.locator || ev.source_url)
+              .filter(Boolean)
+              .join(" | ");
+            r.cells.basis_evidence = {
+              ...cell(
+                basisText,
+                basisList[0],
+                basisText,
+                () =>
+                  `<div class="basis-stack">` +
+                  basisList
+                    .map(
+                      (ev) =>
+                        `<span class="basis-item">${renderEvidenceLink(
+                          ev.locator || "หลักฐานฐานราคา",
+                          ev,
+                          allowed,
+                        )}</span>`,
+                    )
+                    .join("") +
+                  `</div>`,
+              ),
+              sources: basisList,
+            };
+          } else {
+            r.cells.basis_evidence = cell(null);
+          }
+        }
+        if (p.status !== "ok") r.cells.amount_usd = cell(p.status, null, null, muted(p.status));
+        return r;
+      });
       return renderTable(
         { id: "prices", title: "ราคาและเงื่อนไข", keys: pkeys, rows: prices, vendor: m.vendor },
         ctx,

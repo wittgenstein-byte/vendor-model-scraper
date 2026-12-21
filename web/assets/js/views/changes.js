@@ -3,6 +3,7 @@ import { buildRow, cell, cutoffCell, deprecationCell } from "../components/cells
 import { matchesFilters, renderFilterBar, renderSelect } from "../components/filters.js";
 import { renderTable } from "../components/table.js";
 import { DEPRECATION_FIELDS, FIELD_NAMES } from "../constants.js";
+import { formatFieldValue } from "../format.js";
 
 export function renderChangesView(state, ctx) {
   const db = state.catalog;
@@ -48,7 +49,7 @@ export function renderChangesView(state, ctx) {
             return row;
           }
           if (!DEPRECATION_FIELDS.includes(r.field)) {
-            return buildRow(
+            const row = buildRow(
               r,
               keys,
               {
@@ -57,6 +58,19 @@ export function renderChangesView(state, ctx) {
               },
               ctx,
             );
+            if (r.old_value && typeof r.old_value === "object") {
+              const formatted = formatFieldValue(r.field, r.old_value);
+              row.cells.old_value = cell(
+                formatted,
+                r.old_evidence || (r.new_value == null ? r.evidence : null),
+                formatted,
+              );
+            }
+            if (r.new_value && typeof r.new_value === "object") {
+              const formatted = formatFieldValue(r.field, r.new_value);
+              row.cells.new_value = cell(formatted, r.new_evidence || r.evidence, formatted);
+            }
+            return row;
           }
           const row = buildRow(r, keys, {}, ctx);
           row.cells.field = cell(r.field, null, FIELD_NAMES[r.field]);

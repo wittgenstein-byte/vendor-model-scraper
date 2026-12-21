@@ -47,6 +47,7 @@ function buildRenderContext(catalog, tableList) {
     pageIdx: state.pageIdx,
     modelsByKey,
     domainsOf: (vendor) => catalog.vendors[vendor]?.domains || [],
+    vendorName: (vendor) => catalog.vendors[vendor]?.name || vendor,
     registerTable(table) {
       const idx = tableList.length;
       tableList.push(table);
@@ -66,10 +67,12 @@ function renderAlerts(state) {
   }
   const db = state.catalog;
   if (db) {
-    for (const [slug, v] of Object.entries(db.vendors)) {
+    const entries = Object.entries(db.vendors);
+    const missing = [];
+    for (const [slug, v] of entries) {
       const last = db.runs.find((r) => r.vendor === slug);
       if (!last) {
-        notices.push('<div class="notice">ยังไม่มีข้อมูล กดดึงข้อมูลทั้งหมดเพื่อเริ่มต้น</div>');
+        missing.push(v.name);
       } else if (last.status !== "success" && last.status !== "running") {
         notices.push(
           `<div class="notice">${esc(v.name)} · ${esc(label(last.status))}` +
@@ -79,6 +82,13 @@ function renderAlerts(state) {
             "</div>",
         );
       }
+    }
+    if (missing.length === entries.length && entries.length > 0) {
+      notices.push('<div class="notice">ยังไม่มีข้อมูล กดดึงข้อมูลทั้งหมดเพื่อเริ่มต้น</div>');
+    } else if (missing.length > 0) {
+      notices.push(
+        `<div class="notice">ยังไม่มีข้อมูลสำหรับ ${esc(missing.join(", "))} · กดดึงข้อมูลเพื่อเริ่มต้น</div>`,
+      );
     }
   }
   return notices.join("");
@@ -108,9 +118,12 @@ function renderChrome(state) {
   renderNav(state.page);
   if (titleEl) titleEl.textContent = PAGE_NAMES[state.page] || PAGE_NAMES.home;
   if (eyebrowEl && db) {
+    const vendorNames = Object.values(db.vendors).map((v) => v.name);
     eyebrowEl.textContent = db.demo
-      ? "ข้อมูลทดสอบ · Phase 0"
-      : "ทะเบียนโมเดล / " + Object.values(db.vendors).map((v) => v.name).join(", ");
+      ? `ข้อมูลทดสอบ · Phase 0${vendorNames.length > 1 ? ` · ${vendorNames.length} ผู้ให้บริการ` : ""}`
+      : vendorNames.length > 1
+        ? `ทะเบียนโมเดล (${vendorNames.length} ผู้ให้บริการ) · ${vendorNames.join(" · ")}`
+        : "ทะเบียนโมเดล / " + vendorNames.join(", ");
   }
   const busy = Boolean(
     state.refreshing || db?.busy || db?.runs?.some((r) => r.status === "running"),

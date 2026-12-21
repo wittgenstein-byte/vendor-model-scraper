@@ -1,0 +1,18 @@
+vendor: perplexity
+display_name: Perplexity Agent API
+enabled: false
+official_domains: [docs.perplexity.ai]
+token_abbrev_base: null
+not_published: [max_input_tokens, knowledge_cutoff]
+pricing_scope: {tier: standard, billing_tier: paid, region: null}
+sources:
+  - id: models
+    url: https://docs.perplexity.ai/docs/agent-api/models.md
+    method: http_markdown
+    provides: [model_id, display_name, category, lifecycle, context_window, max_output_tokens, reasoning, prices]
+    required: true
+  - id: pricing
+    url: https://docs.perplexity.ai/docs/getting-started/pricing.md
+    method: http_markdown
+    provides: [prices]
+    required: true

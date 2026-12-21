@@ -110,6 +110,16 @@ $out = "docs/implementation-05-evidence/$runId"
 - `summarize` ใช้ `manifest.json` และ `review-original.json` ตรวจแถวเดิม จับค่าต้นฉบับที่ถูกแก้ แถวซ้ำหรือขาด และผลคนละรอบ ดูรายการที่ต้องดำเนินการต่อจาก `pending.csv` ส่วน `targeted.csv` สำหรับ Flash Preview และ customtools แยกจากผลสรุป AC-02
 - การรันซ้ำในปลายทางเดิมคืน manifest เดิมและรักษาแบบตรวจที่กรอกแล้ว เมื่อข้อมูลหรือ seed เปลี่ยนให้ใช้โฟลเดอร์ใหม่ เก็บชุดตรวจรับทั้งหมดในเครื่องตาม `AGENTS.md`
 
+### ทดสอบ Anthropic Claude API แบบออฟไลน์
+
+Config ของ Anthropic ปิดไว้สำหรับการรันประจำ ระหว่างรอยืนยันสิทธิ์ใช้งานเอกสารตาม SRS §11 ใช้ fixture จำลองใน `tests/fixtures/anthropic/` ทดสอบร่วมกับ Replay ของ Google และ OpenAI
+
+```powershell
+./.venv/Scripts/python.exe -m pytest -q tests/test_anthropic.py tests/test_openai.py tests/test_recovery.py
+```
+
+หากมีฐาน replay ที่มี snapshot ของ Anthropic ให้ใช้ `scripts.acceptance build <run-id> --vendor anthropic --data <fixture-data> --seed 6006 --out <folder>` ตามด้วย `capture` และ `summarize` ตาราง `completeness.csv` นับรุ่นข้อความที่ยืนยันค่าได้ต่อฟิลด์ และ `field-gaps.csv` แสดง Model ID กับสถานะของค่าที่ขาด ผลตรวจหลักฐานรายรายการอยู่ใน `evidence-counts.csv`
+
 ## สคริปต์ทดลองเดิมสำหรับ Phase 0
 
 สคริปต์ส่วนนี้อ้างอิงหลาย vendor ใน SRS และแยกจากโปรแกรมรอบแรก การใช้งาน Google ตามปกติไม่ต้องรันสคริปต์นี้

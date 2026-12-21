@@ -66,6 +66,7 @@ export const FIELD_NAMES = Object.freeze({
   context_window: "Context",
   max_input_tokens: "Max input",
   max_output_tokens: "Max output",
+  max_output_tokens_default: "Max output (ค่าเริ่มต้น)",
   knowledge_cutoff: "Knowledge cutoff",
   reasoning: "Thinking",
   validation: "ผลตรวจ",
@@ -113,6 +114,79 @@ export const FIELD_NAMES = Object.freeze({
   run_id: "รอบการทำงาน",
   messages: "ผลตรวจโดยละเอียด",
   price_scope: "ขอบเขตราคา",
+  basis_evidence: "อ้างอิงฐานราคา",
+});
+
+export const TIME_WINDOW_NAMES = Object.freeze({
+  off_peak: "Off-peak",
+  peak: "Peak",
+});
+
+export const COMPONENT_NAMES = Object.freeze({
+  input: "Input",
+  output: "Output",
+  cache_read: "Cache read",
+  cache_write: "Cache write",
+  cache_storage: "Cache storage",
+  image_input: "Image input",
+  image_output: "Image output",
+  image: "Image",
+  video: "Video",
+  tool_call: "Tool call",
+  other: "อื่นๆ",
+});
+
+export const TIER_NAMES = Object.freeze({
+  standard: "Standard",
+  batch: "Batch",
+  flex: "Flex",
+  priority: "Priority",
+  fast: "Fast",
+  ultrafast: "Ultrafast",
+  contributor: "Contributor",
+});
+
+export const UNIT_NAMES = Object.freeze({
+  per_1m_tokens: "/ 1M tokens",
+  per_1m_tokens_per_hour: "/ 1M tokens / ชม.",
+  per_call: "/ ครั้ง",
+  per_image: "/ ภาพ",
+  per_second: "/ วินาที",
+  per_container_hour: "/ container / ชม.",
+  per_session: "/ session",
+  per_post: "/ โพสต์",
+  per_profile: "/ โปรไฟล์",
+  per_20m_block: "/ 20M block",
+});
+
+export const CONDITION_KEYS = Object.freeze({
+  prompt_tokens: "prompt",
+  time_window: "ช่วงเวลา",
+  time_window_schedule: "ตารางเวลา",
+  tool: "tool",
+  search_type: "รูปแบบค้นหา",
+  item: "รายการ",
+  cache_ttl: "cache_ttl",
+  mode: "โหมด",
+  modality: "สื่อ",
+  resolution: "ความละเอียด",
+  input_has_video: "มีวิดีโอใน input",
+  free_quota: "โควตาฟรี",
+  promotion: "โปรโมชัน",
+  direction: "ทิศทาง",
+  size_gb: "ขนาด (GB)",
+  session_minutes: "ระยะเวลา (นาที)",
+  note: "หมายเหตุ",
+  billing_tier: "ระดับชำระเงิน",
+});
+
+export const REASONING_CONTROL_NAMES = Object.freeze({
+  effort: "effort",
+  level: "level",
+  toggle: "เปิด/ปิดได้ (toggle)",
+  always_on: "เปิดตลอด (always_on)",
+  budget: "กำหนด budget",
+  none: "ไม่รองรับ (none)",
 });
 
 export const DEPRECATION_FIELDS = Object.freeze([

@@ -1,4 +1,4 @@
-import { esc, label, toThaiYmd } from "../format.js";
+import { esc, formatComponent, label, toThaiYmd } from "../format.js";
 
 export function renderSelect(key, title, values, { filters = {}, vendors = {} } = {}) {
   const unique = [...new Set(values)];
@@ -9,7 +9,9 @@ export function renderSelect(key, title, values, { filters = {}, vendors = {} } 
           ? vendors[v]?.name || v
           : key === "run_id"
             ? String(v).slice(0, 8)
-            : label(v);
+            : key === "component"
+              ? formatComponent(v)
+              : label(v);
       const selected = filters[key] === v ? "selected" : "";
       return `<option value="${esc(v)}" ${selected}>${esc(display)}</option>`;
     })
