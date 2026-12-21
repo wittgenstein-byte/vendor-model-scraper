@@ -1,0 +1,112 @@
+import { DAY_MS, PAGE_NAMES } from "./constants.js";
+import { toThaiYmd } from "./format.js";
+
+export function safeDecode(value) {
+  try {
+    return decodeURIComponent(value || "");
+  } catch {
+    return "";
+  }
+}
+
+export function parseRouteHash(hash, catalog, nowMs = Date.now()) {
+  const raw = String(hash || "").replace(/^#/, "");
+  const [rawPage, rawParam] = raw.split("/");
+  const page = Object.hasOwn(PAGE_NAMES, rawPage) ? rawPage : "home";
+  const params = safeDecode(rawParam);
+  const filters = {};
+  const vendors = catalog?.vendors || {};
+  if (Object.hasOwn(vendors, params)) {
+    filters.vendor = params;
+  }
+  if (page === "events") {
+    const anchor =
+      catalog?.demo && catalog?.events?.length
+        ? Date.parse(catalog.events[0].detected_at)
+        : nowMs;
+    const baseMs = Number.isFinite(anchor) ? anchor : nowMs;
+    const from = toThaiYmd(baseMs - 30 * DAY_MS);
+    if (from) filters.from = from;
+  }
+  if (page === "changes") {
+    const runs = catalog?.runs || [];
+    filters.run_id = runs.find(
+      (r) => !filters.vendor || r.vendor === filters.vendor,
+    )?.run_id;
+  }
+  return { page, params, filters };
+}
+
+export function createStore() {
+  const state = {
+    catalog: null,
+    page: "home",
+    params: "",
+    filters: {},
+    pageIdx: {},
+    sorting: {},
+    visibleCols: null,
+    tables: [],
+    loadError: null,
+    actionError: null,
+    refreshing: false,
+  };
+
+  return {
+    get: () => state,
+    setCatalog(catalog) {
+      state.catalog = catalog;
+      state.loadError = null;
+    },
+    setRoute({ page, params, filters }) {
+      state.page = page;
+      state.params = params;
+      state.filters = { ...filters };
+      state.pageIdx = {};
+      state.sorting = {};
+    },
+    setFilter(key, value) {
+      state.filters[key] = value;
+      state.pageIdx = {};
+    },
+    setSearchQuery(value) {
+      state.filters.q = value;
+      state.pageIdx = {};
+    },
+    toggleColumnsPanel() {
+      state.filters.columns = !state.filters.columns;
+    },
+    ensureVisibleCols(defaults) {
+      if (!state.visibleCols) state.visibleCols = new Set(defaults);
+      return state.visibleCols;
+    },
+    toggleColumn(col, checked) {
+      if (!state.visibleCols) return;
+      if (checked) state.visibleCols.add(col);
+      else state.visibleCols.delete(col);
+      state.pageIdx = {};
+    },
+    toggleSort(tableId, key) {
+      const prev = state.sorting[tableId];
+      state.sorting[tableId] = {
+        k: key,
+        dir: prev?.k === key ? -prev.dir : 1,
+      };
+    },
+    stepPage(tableId, delta) {
+      state.pageIdx[tableId] = Math.max(0, (state.pageIdx[tableId] || 0) + delta);
+    },
+    setTables(tables) {
+      state.tables = tables;
+    },
+    setLoadError(message) {
+      state.loadError = message;
+    },
+    setActionError(message) {
+      state.actionError = message;
+    },
+    setRefreshing(flag) {
+      state.refreshing = Boolean(flag);
+    },
+  };
+}

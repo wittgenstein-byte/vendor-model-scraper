@@ -1,0 +1,185 @@
+.panel,
+.stats a,
+.notice {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  margin: 0 0 20px;
+  box-shadow: var(--shadow-card);
+}
+
+.panel {
+  overflow: hidden;
+}
+
+.pad,
+.bar {
+  padding: 19px 22px;
+}
+
+.bar {
+  border-bottom: 1px solid var(--line);
+}
+
+.filters {
+  margin: 0 0 18px;
+  gap: 9px;
+}
+
+.filters label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px;
+  margin-bottom: 14px;
+  background: var(--surface);
+  border-radius: 9px;
+}
+
+.grid {
+  overflow: auto;
+  max-height: 68vh;
+}
+
+table,
+.data-table {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 13px;
+}
+
+td,
+th {
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky-head);
+  background: var(--surface-subtle);
+  color: var(--th-ink);
+  font-weight: 600;
+}
+
+th button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+
+tbody tr:last-child td {
+  border-bottom: none;
+}
+
+td {
+  background: var(--surface);
+}
+
+tr:hover td {
+  background: var(--surface-hover);
+}
+
+td.pin,
+th.pin {
+  position: sticky;
+  left: 0;
+  box-shadow: var(--shadow-pin);
+  z-index: var(--z-sticky-col);
+  font-weight: 600;
+}
+
+th.pin {
+  z-index: var(--z-sticky-corner);
+}
+
+td.wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 180px;
+  max-width: 400px;
+}
+
+td.num,
+th.num {
+  text-align: right;
+}
+
+td.open {
+  cursor: pointer;
+}
+
+.ref {
+  color: var(--ref-ink);
+  border-bottom: 1px dotted var(--ref-line);
+}
+
+.raw {
+  font-size: 12px;
+  margin-left: 6px;
+  color: var(--raw-ink);
+}
+
+.detail {
+  font-size: 12px;
+  margin-right: 6px;
+  font-weight: 600;
+}
+
+#tooltip {
+  position: fixed;
+  max-width: min(400px, 90vw);
+  padding: 12px 16px;
+  border-radius: 9px;
+  color: var(--tip-ink);
+  background: var(--tip-bg);
+  box-shadow: var(--shadow-tip);
+  z-index: var(--z-tooltip);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  font-size: 13px;
+}
+
+.pager {
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.plot {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 255px;
+}
+
+.plot-axis {
+  fill: none;
+  stroke: var(--chart-axis);
+}
+
+.plot-line {
+  fill: none;
+  stroke: var(--chart-line);
+  stroke-width: 2.5;
+}
+
+.plot-point {
+  fill: var(--chart-point);
+}
+
+.plot text {
+  fill: var(--chart-text);
+  font-size: 12px;
+}
