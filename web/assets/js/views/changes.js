@@ -26,7 +26,7 @@ export function renderChangesView(state, ctx) {
         vendors: db.vendors,
       }),
     false,
-    { filters, vendors: db.vendors },
+    { filters, vendors: db.directory ?? db.vendors },
   );
   const body = renderIsolated(
     "รายการที่เปลี่ยน",

@@ -129,9 +129,12 @@ function renderChrome(state) {
     state.refreshing || db?.busy || db?.runs?.some((r) => r.status === "running"),
   );
   if (refreshEl) {
-    refreshEl.disabled = busy;
+    const inactive = state.filters.vendor && !db?.vendors?.[state.filters.vendor];
+    refreshEl.disabled = Boolean(busy || inactive);
     refreshEl.textContent = busy
       ? "กำลังดึงข้อมูล…"
+      : inactive
+        ? "ปิดการดึงข้อมูล"
       : db?.demo
         ? "รันชุดทดสอบ"
         : state.filters.vendor
@@ -228,6 +231,7 @@ async function load() {
 
 async function handleRefresh() {
   const state = store.get();
+  if (state.filters.vendor && !state.catalog?.vendors?.[state.filters.vendor]) return;
   store.setRefreshing(true);
   store.setActionError(null);
   renderChrome(store.get());

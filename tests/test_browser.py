@@ -42,6 +42,19 @@ def test_local_ui(tmp_path):
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto(base)
             page.wait_for_selector("table", timeout=7000)
+            vendor_filter = page.locator('select[data-filter="vendor"]')
+            assert vendor_filter.locator("option").count() == 9
+            for slug, status in (
+                ("google", "เปิดใช้งาน"),
+                ("anthropic", "ปิดการดึงข้อมูล"),
+                ("byteplus", "เอกสารอ้างอิงเท่านั้น"),
+                ("alibaba", "เอกสารอ้างอิงเท่านั้น"),
+            ):
+                vendor_filter.select_option(slug)
+                assert status in vendor_filter.locator("option:checked").inner_text()
+                assert page.locator("#refresh").is_disabled() == (slug != "google")
+            vendor_filter.select_option("")
+            assert page.locator("#refresh").is_enabled()
             for tab in ["home", "events", "changes", "runs", "models"]:
                 page.locator(f'nav a[href="#{tab}"]').click()
                 page.wait_for_selector("table", timeout=5000)
@@ -258,6 +271,12 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                     headers={"origin": base, "x-local-run": "1"},
                 )
                 assert response.status == 404
+            vendor_filter = page.locator('select[data-filter="vendor"]')
+            assert vendor_filter.locator("option").count() == len(configs) + 3
+            for slug, cfg in configs.items():
+                assert vendor_filter.locator(f'option[value="{slug}"]').inner_text() == (
+                    cfg["display_name"] + " · เปิดใช้งาน"
+                )
             assert page.locator(".vendor-card").count() == len(configs)
             home_text = page.locator("body").inner_text()
             for cfg in configs.values():

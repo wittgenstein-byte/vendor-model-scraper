@@ -141,7 +141,7 @@ export function renderModelsView(state, ctx) {
     renderSelect("validation", "ทุกผลตรวจ", ["pass", "warning", "error"], { filters, vendors: db.vendors }) +
     `<button type="button" data-action="columns">คอลัมน์</button>`;
 
-  let html = renderFilterBar(extra, false, { filters, vendors: db.vendors });
+  let html = renderFilterBar(extra, false, { filters, vendors: db.directory ?? db.vendors });
   if (filters.columns) {
     html +=
       `<div class="columns">` +

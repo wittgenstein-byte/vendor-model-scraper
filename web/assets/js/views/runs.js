@@ -35,7 +35,7 @@ export function renderRunsView(state, ctx) {
   const bar = renderFilterBar(
     renderSelect("run_id", "ทุกรอบ", db.runs.map((r) => r.run_id), { filters, vendors: db.vendors }),
     true,
-    { filters, vendors: db.vendors },
+    { filters, vendors: db.directory ?? db.vendors },
   );
 
   const runsHtml = renderIsolated(

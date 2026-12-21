@@ -1,3 +1,4 @@
+import { renderFilterBar, vendorStatus } from "../components/filters.js";
 import { renderIsolated } from "../components/boundary.js";
 import { buildRow } from "../components/cells.js";
 import { renderTable } from "../components/table.js";
@@ -9,8 +10,7 @@ function renderDirectory(directory) {
   const providers = Object.values(directory);
   const items = providers.map((provider) => {
     const reference = provider.mode === "reference_only";
-    const status = reference ? "เอกสารอ้างอิงเท่านั้น" :
-      provider.mode === "enabled" ? "เปิดใช้งาน" : "ปิดการดึงข้อมูล";
+    const status = vendorStatus(provider.mode);
     const links = reference ? [["models", "โมเดล"], ["pricing", "ราคา"]].map(([key, title]) =>
       `<a href="${esc(provider[key])}" target="_blank" rel="noopener noreferrer"
         aria-label="${esc(provider.name)} · ${title}">${title} ↗</a>`,
@@ -25,7 +25,11 @@ function renderDirectory(directory) {
 export function renderHomeView(state, ctx) {
   const db = state.catalog;
   const min = ctx.nowMs - 30 * DAY_MS;
-  const vendorEntries = Object.entries(db.vendors);
+  const { filters } = state;
+  const bar = renderFilterBar("", false, { filters, vendors: db.directory ?? db.vendors });
+  const vendorEntries = Object.entries(db.vendors).filter(
+    ([slug]) => !filters.vendor || filters.vendor === slug,
+  );
   const cards = [];
 
   for (const [slug, v] of vendorEntries) {
@@ -101,7 +105,8 @@ export function renderHomeView(state, ctx) {
         vendorEntries.length > 1
           ? ["model_id", "vendor", "display_name", "category", "validation", "messages"]
           : ["model_id", "display_name", "category", "validation", "messages"];
-      const rows = db.models.map((m) => {
+      const models = db.models.filter((m) => !filters.vendor || m.vendor === filters.vendor);
+      const rows = models.map((m) => {
         const row = buildRow(
           {
             ...m,
@@ -133,6 +138,6 @@ export function renderHomeView(state, ctx) {
   );
 
   return {
-    bodyHtml: `${renderDirectory(db.directory)}<section class="vendor-grid" aria-label="สรุปรายผู้ให้บริการ">${cards.join("")}</section>${overviewTable}`,
+    bodyHtml: `${renderDirectory(db.directory)}${bar}<section class="vendor-grid" aria-label="สรุปรายผู้ให้บริการ">${cards.join("")}</section>${overviewTable}`,
   };
 }
