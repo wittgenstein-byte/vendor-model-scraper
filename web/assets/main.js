@@ -122,7 +122,7 @@ function renderChrome(state) {
     eyebrowEl.textContent = db.demo
       ? `ข้อมูลทดสอบ · Phase 0${vendorNames.length > 1 ? ` · ${vendorNames.length} ผู้ให้บริการ` : ""}`
       : vendorNames.length > 1
-        ? `ทะเบียนโมเดล (${vendorNames.length} ผู้ให้บริการ) · ${vendorNames.join(" · ")}`
+        ? `เปิดดึงข้อมูล ${vendorNames.length} ราย · ${vendorNames.join(" · ")}`
         : "ทะเบียนโมเดล / " + vendorNames.join(", ");
   }
   const busy = Boolean(

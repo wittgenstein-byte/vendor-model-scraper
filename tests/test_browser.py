@@ -243,6 +243,21 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             # 1. D-01 Overview: all 6 vendors rendered cleanly with zero overflow.
             page.goto(base)
             page.wait_for_selector(".vendor-card", timeout=7000)
+            directory = page.locator(".provider-directory")
+            assert directory.locator("li").count() == 8
+            assert directory.locator('[data-mode="reference_only"]').count() == 2
+            for slug, host in (
+                ("byteplus", "docs.byteplus.com"),
+                ("alibaba", "www.alibabacloud.com"),
+            ):
+                assert slug not in configs
+                links = directory.locator(f'a[href^="https://{host}/"][target="_blank"]')
+                assert links.count() == 2
+                response = page.request.post(
+                    f"{base}/run?vendor={slug}",
+                    headers={"origin": base, "x-local-run": "1"},
+                )
+                assert response.status == 404
             assert page.locator(".vendor-card").count() == len(configs)
             home_text = page.locator("body").inner_text()
             for cfg in configs.values():

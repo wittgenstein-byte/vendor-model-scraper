@@ -4,6 +4,24 @@ import { renderTable } from "../components/table.js";
 import { DAY_MS } from "../constants.js";
 import { detailHash, esc, explainValidation, formatThaiDate, tag } from "../format.js";
 
+function renderDirectory(directory) {
+  if (!directory) return "";
+  const providers = Object.values(directory);
+  const items = providers.map((provider) => {
+    const reference = provider.mode === "reference_only";
+    const status = reference ? "เอกสารอ้างอิงเท่านั้น" :
+      provider.mode === "enabled" ? "เปิดใช้งาน" : "ปิดการดึงข้อมูล";
+    const links = reference ? [["models", "โมเดล"], ["pricing", "ราคา"]].map(([key, title]) =>
+      `<a href="${esc(provider[key])}" target="_blank" rel="noopener noreferrer"
+        aria-label="${esc(provider.name)} · ${title}">${title} ↗</a>`,
+    ).join(" · ") : "";
+    return `<li data-mode="${esc(provider.mode)}"><strong>${esc(provider.name)}</strong>
+      <small class="overview-note">${status}</small>${links}</li>`;
+  }).join("");
+  return `<section class="panel provider-directory" aria-label="รายชื่อผู้ให้บริการ">
+    <h2>ผู้ให้บริการทั้งหมด ${providers.length} ราย</h2><ul>${items}</ul></section>`;
+}
+
 export function renderHomeView(state, ctx) {
   const db = state.catalog;
   const min = ctx.nowMs - 30 * DAY_MS;
@@ -115,6 +133,6 @@ export function renderHomeView(state, ctx) {
   );
 
   return {
-    bodyHtml: `<section class="vendor-grid" aria-label="สรุปรายผู้ให้บริการ">${cards.join("")}</section>${overviewTable}`,
+    bodyHtml: `${renderDirectory(db.directory)}<section class="vendor-grid" aria-label="สรุปรายผู้ให้บริการ">${cards.join("")}</section>${overviewTable}`,
   };
 }

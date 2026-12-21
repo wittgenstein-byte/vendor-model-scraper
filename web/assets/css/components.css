@@ -313,3 +313,22 @@ td.open {
   fill: var(--chart-text);
   font-size: 12px;
 }
+
+.provider-directory {
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.provider-directory ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px;
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+}
+
+.provider-directory a {
+  display: inline-block;
+  padding-block: 5px;
+}
