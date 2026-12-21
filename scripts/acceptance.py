@@ -16,7 +16,8 @@ from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
-from core.evidence import PROOF_FIELDS, evidence_error
+from core.evidence import PROOF_FIELDS, evidence_error, requires_price_basis
+from core.history import error_counts
 from core.models import DEPRECATION_FIELDS, FIELDS, canonical
 from core.sources import ROOT, SECRET, allowed, read_raw, vendors
 
@@ -180,10 +181,7 @@ def claims(model):
             field = "prices." + entry["component"]
             expected = entry.get("status") == "ok"
             yield field, "price", value, entry.get("evidence"), expected
-            if (
-                entry.get("basis_evidence")
-                or entry.get("raw_unit") == "multiple_of_input"
-            ):
+            if requires_price_basis(entry):
                 yield field, "price_basis", value, entry.get("basis_evidence"), True
     for review in model.get("cutoff_checks", []):
         yield (
@@ -395,7 +393,7 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
     signatures = {
         (s.get("sha"), s.get("url"), s.get("fetched_at"), methods[s["source"]])
         for s in sources
-        if s.get("status") == 200 and s.get("source") in methods
+        if s.get("status") in (200, "200") and s.get("source") in methods
     }
     cache, values, counts = {}, [], defaultdict(Counter)
     for model in models:
@@ -486,6 +484,7 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
         "tool_commit": proc.stdout.strip() or "unknown",
         "tool_working_tree": bool(dirty.stdout),
         "scrape_commit": source_commit,
+        "error_counts": error_counts(run, sum("error" in s for s in sources)),
         "input_sha256": digest([run, models, payloads]),
         "raw_status": {
             sha: error or "pass" for sha, (_, error) in sorted(cache.items())
@@ -703,7 +702,8 @@ def capture(root, out):
     data = {
         **payloads,
         "models": models,
-        "runs": [run],
+        "runs": [{**run, **manifest.get("error_counts", {})}],
+        "directory": {vendor: {"name": config["display_name"], "mode": "enabled"}},
         "busy": False,
         "demo": False,
         "vendors": {
@@ -747,6 +747,7 @@ def capture(root, out):
 
         page.route("**/*", serve)
         for view, image in (
+            ("home", "D-01"),
             ("models", "D-02"),
             ("runs", "D-06"),
             *((f"detail/{vendor}%2F{mid}", mid) for mid in targets if mid in available),

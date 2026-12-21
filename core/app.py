@@ -148,9 +148,9 @@ def run(
                 if isinstance(fetcher, Fetcher):
                     fetcher.client.close()
             warnings = sum(m["validation"]["result"] == "warning" for m in models)
-            errors = sum(m["validation"]["result"] == "error" for m in models) + sum(
-                "error" in l for l in logs
-            )
+            model_errors = sum(m["validation"]["result"] == "error" for m in models)
+            source_errors = sum("error" in entry for entry in logs)
+            errors = model_errors + source_errors
             finished = now()
             db.execute(
                 "UPDATE runs SET status=?,finished=?,models=?,warnings=?,errors=? WHERE run_id=? AND vendor=?",
@@ -164,6 +164,8 @@ def run(
                 "models": len(models),
                 "warnings": warnings,
                 "errors": errors,
+                "model_errors": model_errors,
+                "source_errors": source_errors,
                 "started": start,
                 "finished": finished,
             }

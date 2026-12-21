@@ -18,6 +18,7 @@ export const STATUS_NAMES = Object.freeze({
   conflict: "ข้อมูลขัดกัน",
   added: "เพิ่มราคาใหม่",
   increase: "ราคาขึ้น",
+  adjustments: "ราคาขึ้นหรือลง",
   decrease: "ราคาลง",
   scheduled: "ประกาศล่วงหน้า",
   removed: "ราคาหาย",
@@ -101,6 +102,8 @@ export const FIELD_NAMES = Object.freeze({
   seconds: "วินาที",
   warnings: "คำเตือน",
   errors: "ข้อผิดพลาด",
+  model_errors: "โมเดลที่ผิดพลาด",
+  source_errors: "ข้อผิดพลาดรายแหล่ง",
   models: "โมเดล",
   error: "รายละเอียด",
   fetched_at: "เวลาดึง",
@@ -163,6 +166,8 @@ export const UNIT_NAMES = Object.freeze({
 
 export const CONDITION_KEYS = Object.freeze({
   prompt_tokens: "prompt",
+  background_window_hours: "งานเบื้องหลัง (ชั่วโมง)",
+  endpoint: "ปลายทาง",
   time_window: "ช่วงเวลา",
   time_window_schedule: "ตารางเวลา",
   tool: "tool",

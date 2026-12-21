@@ -79,7 +79,7 @@ def date_value(raw):
 
 
 def effort(row, doc):
-    intro = doc.text.split("## Model details")[0]
+    intro, _, details = doc.text.partition("## Model details")
     for paragraph in intro.split("\n\n"):
         match = re.search(
             r"(?:reasoning[._ ]effort\x60? supports|supports reasoning\.effort|"
@@ -99,6 +99,7 @@ def effort(row, doc):
                 "reasoning",
                 {
                     "control": "effort",
+                    "supported": True,
                     "levels": levels,
                     "default": default[1] if default else None,
                     "raw": raw,
@@ -113,8 +114,31 @@ def effort(row, doc):
         put(
             row,
             "reasoning",
-            {"control": "none", "levels": [], "default": None, "raw": negative[0]},
+            {
+                "control": "none",
+                "supported": False,
+                "levels": [],
+                "default": None,
+                "raw": negative[0],
+            },
             doc.evidence(negative[0], "Reasoning"),
+        )
+        return
+    # A capability bullet alone does not identify the API controls or default.
+    section = details.split("\n## ", 1)[0]
+    support = re.search(r"(?m)^- Reasoning token support[ \t]*$", section)
+    if support:
+        put(
+            row,
+            "reasoning",
+            {
+                "supported": True,
+                "control": None,
+                "levels": [],
+                "default": None,
+                "raw": support[0],
+            },
+            doc.evidence(support[0], "Model details / Reasoning token support"),
         )
 
 
@@ -275,7 +299,87 @@ def pricing(doc):
             labels = cells
         elif labels and len(cells) == len(labels):
             yield from rates(doc, line, labels, cells, tier, boundary)
+    yield from background_windows(doc)
+    yield from endpoint_premiums(doc)
     yield from future_rates(doc, boundary)
+
+
+def background_windows(doc):
+    """Only explicitly named models qualify for completion-window discounts."""
+    pattern = re.compile(
+        r"^For (GPT[^\n]+?), model token rates for \[eligible background requests\]"
+        r"\([^)]+\) are (\d+)% below Standard for the (\d+)[‑-]hour completion window "
+        r"and (\d+)% below Standard for the (\d+)[‑-]hour completion window\.$",
+        re.MULTILINE,
+    )
+    for match in pattern.finditer(doc.text):
+        names = match[1].replace("‑", "-").replace(", and ", ", ").split(", ")
+        windows = [(int(match[3]), int(match[2])), (int(match[5]), int(match[4]))]
+        if windows[0][0] == windows[1][0] or not all(
+            hours > 0 and 0 < discount < 100 for hours, discount in windows
+        ):
+            continue
+        for name in names:
+            if not re.fullmatch(r"GPT-\d+(?:\.\d+)? [A-Za-z]+", name):
+                continue
+            mid = name.lower().replace(" ", "-")
+            yield {
+                "model_id": mid,
+                "background": (
+                    name,
+                    windows,
+                    doc.evidence(
+                        match[0][-300:],
+                        f"{mid} / eligible background requests",
+                        "background-completion-windows",
+                    ),
+                ),
+            }
+
+
+def endpoint_premiums(doc):
+    """Apply only joint premiums with an explicit model and total rate."""
+    for match in re.finditer(
+        r"Regional processing \(data residency\) adds \d+% for models released on or "
+        r"after [A-Za-z]+ \d+, \d{4}\. FedRAMP adds \d+%\. For (GPT[‑-]\d+(?:\.\d+)? "
+        r"[A-Za-z]+), the total premium is (\d+)% when both apply\.",
+        doc.text,
+    ):
+        name = match[1].replace("‑", "-")
+        mid = name.lower().replace(" ", "-")
+        if int(match[2]) > 0:
+            yield {
+                "model_id": mid,
+                "joint_premium": (
+                    name,
+                    int(match[2]),
+                    doc.evidence(match[0], f"{mid} / data residency and FedRAMP"),
+                ),
+            }
+
+
+def adjusted_prices(base, adjustments):
+    if (
+        base["service_tier"] != "standard"
+        or base["unit"] != "per_1m_tokens"
+        or base["component"] not in {"input", "output", "cache_read", "cache_write"}
+        or base["condition"].keys() - {"billing_tier", "prompt_tokens", "cache_ttl"}
+    ):
+        return
+    for condition, percent, proof in adjustments:
+        amount = Decimal(base["amount_usd"]) * (100 + percent) / 100
+        direction = "below" if percent < 0 else "above"
+        yield {
+            **base,
+            "condition": {**base["condition"], **condition},
+            "amount_usd": format(amount, "f"),
+            "raw_value": f"{abs(percent)}% {direction} Standard",
+            "raw_unit": "premium_over_standard"
+            if percent > 0
+            else "discount_from_standard",
+            "evidence": proof,
+            "basis_evidence": base["evidence"],
+        }
 
 
 def future_rates(doc, boundary):
@@ -369,6 +473,27 @@ def deprecations(doc):
 
 def combine(fragments):
     """Join model-specific declarations without borrowing another ID's rates."""
+    names = {
+        r["model_id"]: r["values"]["display_name"].replace("‑", "-")
+        for r in fragments
+        if r.get("catalog")
+    }
+    adjustments = {}
+    for row in fragments:
+        mid = row["model_id"]
+        if "background" in row:
+            name, discounts, proof = row["background"]
+            if names.get(mid) == name:
+                adjustments.setdefault(mid, []).extend(
+                    ({"background_window_hours": hours}, -discount, proof)
+                    for hours, discount in discounts
+                )
+        if "joint_premium" in row:
+            name, premium, proof = row["joint_premium"]
+            if names.get(mid) == name:
+                adjustments.setdefault(mid, []).append(
+                    ({"endpoint": "data_residency+fedramp"}, premium, proof)
+                )
     standard = {
         (r["model_id"], p["raw_label"]): p
         for r in fragments
@@ -384,6 +509,13 @@ def combine(fragments):
         mid = row["model_id"]
         if mid in promotions and row.get("prices"):
             apply_promotion(row, standard, promotions[mid])
+        if row.get("prices") and mid in adjustments:
+            extra = [
+                price
+                for base in row["prices"]
+                for price in adjusted_prices(base, adjustments[mid])
+            ]
+            row["prices"].extend(extra)
         effort_info = row.get("values", {}).get("reasoning")
         if mid in defaults and effort_info and not effort_info.get("default"):
             default, proof = defaults[mid]

@@ -328,6 +328,25 @@ td.open {
   margin: 12px 0 0;
 }
 
+.provider-directory li {
+  border-top: 2px solid var(--line);
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+.provider-stats {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  align-items: center;
+  font-size: 14px;
+}
+
+.provider-stats small {
+  flex-basis: 100%;
+  color: var(--muted);
+}
+
 .provider-directory a {
   display: inline-block;
   padding-block: 5px;

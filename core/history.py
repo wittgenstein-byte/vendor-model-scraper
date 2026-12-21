@@ -17,6 +17,17 @@ from .models import (
 PUBLISHED = {"ok", "conflict", "not_published"}
 
 
+def error_counts(run, source_errors):
+    """Split the stored total using the same log entries counted by run()."""
+    total = run.get("errors", 0)
+    return {
+        "source_errors": source_errors,
+        "model_errors": total - source_errors
+        if total >= source_errors and run["status"] not in {"running", "interrupted"}
+        else None,
+    }
+
+
 def latest(db, vendor):
     row = db.execute(
         "SELECT * FROM runs WHERE vendor=? AND status='success' ORDER BY started DESC, rowid DESC LIMIT 1",
@@ -419,23 +430,9 @@ def cleanup(db, root, at, snapshot_days=365, raw_days=90):
                            ORDER BY started DESC, rowid DESC LIMIT 1)"""
     ):
         model = json.loads(row[0])
-        keep.update(evidence_hashes(cutoff_evidence(model)))
+        # Every field of the last good snapshot remains accessible during outages.
+        keep.update(evidence_hashes(model))
         keep.update(check["sha"] for check in model.get("cutoff_checks", ()))
-        for field in DEPRECATION_FIELDS:
-            keep.update(evidence_hashes(deprecation_evidence(model, field)))
-        for name, proof in model.get("provenance", {}).items():
-            if name.startswith(
-                ("max_input_tokens_by_mode.", "max_output_tokens_by_mode.")
-            ):
-                keep.update(evidence_hashes(proof))
-        for field in ("max_input_tokens", "max_output_tokens"):
-            for choices in model.get(field, {}).get("mode_conflicts", {}).values():
-                keep.update(evidence_hashes(choices))
-        for price in model.get("prices", []):
-            for choice in (price, *price.get("choices", [])):
-                if choice.get("basis_evidence"):
-                    keep.update(evidence_hashes(choice.get("evidence")))
-                    keep.update(evidence_hashes(choice["basis_evidence"]))
     expired = (dt - timedelta(days=raw_days)).isoformat()
     for r in db.execute(
         "SELECT sha FROM source_fetches WHERE sha IS NOT NULL GROUP BY sha HAVING max(fetched_at)<?",
@@ -454,6 +451,9 @@ def evidence_hashes(evidence):
     if isinstance(evidence, list):
         for item in evidence:
             yield from evidence_hashes(item)
-    elif evidence:
-        proof = evidence.get("evidence", evidence)
-        yield proof["raw_sha256"]
+    elif isinstance(evidence, dict):
+        if isinstance(evidence.get("raw_sha256"), str):
+            yield evidence["raw_sha256"]
+        for item in evidence.values():
+            if isinstance(item, (dict, list)):
+                yield from evidence_hashes(item)

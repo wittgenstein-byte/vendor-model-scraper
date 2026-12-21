@@ -16,9 +16,12 @@ export function renderRunsView(state, ctx) {
     "models",
     "warnings",
     "errors",
+    "model_errors",
+    "source_errors",
   ];
   const sourceKeys = [
     "run_id",
+    "vendor",
     "source",
     "model_ids",
     "status",
@@ -58,11 +61,11 @@ export function renderRunsView(state, ctx) {
             r,
             sourceKeys,
             {
-              url: {
+              url: r.sha && r.fetched_at ? {
                 source_url: r.url,
                 raw_sha256: r.sha,
                 fetched_at: r.fetched_at,
-              },
+              } : null,
             },
             ctx,
           ),

@@ -187,10 +187,12 @@ function patchOverviewResults() {
   const slot = document.querySelector('[data-slot="overview-results"]');
   if (!slot) return;
   renderChrome(state);
-  const ctx = buildRenderContext(state.catalog, []);
+  const tableList = [];
+  const ctx = buildRenderContext(state.catalog, tableList);
   slot.innerHTML = renderIsolated("ภาพรวม", () => renderOverviewResults(state, ctx), {
     onError: logBoundaryError,
   });
+  store.setTables(tableList);
 }
 
 function patchModelsTable() {
@@ -306,7 +308,6 @@ document.addEventListener("change", (ev) => {
   if (el.dataset?.filter) {
     store.setFilter(el.dataset.filter, el.value);
     if (store.get().page === "home") {
-      if (el.dataset.filter === "vendor") renderChrome(store.get());
       patchOverviewResults();
       return;
     }

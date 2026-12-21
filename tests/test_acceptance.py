@@ -8,6 +8,36 @@ from core.sources import Document, archive, vendors
 from scripts.acceptance import COLUMNS, REVIEWS, build, csv_read, csv_write, summarize
 
 
+def test_google_legacy_http_status_and_missing_sources(tmp_path):
+    result = run(tmp_path, selected="google", fixture=True)["google"]
+    assert result["source_errors"] == 18 and result["model_errors"] == 0
+    with database(tmp_path) as db:
+        sources = db.execute("SELECT info FROM source_fetches").fetchall()
+        failures = [
+            json.loads(row[0]) for row in sources if "error" in json.loads(row[0])
+        ]
+        assert {s["error"] for s in failures} == {"no fixture"}
+        assert sum(s["source"] == "detail" for s in failures) == 17
+        assert sum(s["source"] == "release_notes" for s in failures) == 1
+        db.execute("""UPDATE source_fetches SET info=json_set(info, '$.status', '200')
+                      WHERE json_extract(info, '$.status')=200""")
+        db.commit()
+    folder = tmp_path / "legacy"
+    manifest = build(tmp_path, result["run_id"], 9, folder)
+    assert manifest["error_counts"] == {"source_errors": 18, "model_errors": 0}
+    counts = csv_read(folder / "evidence-counts.csv")
+    assert counts and all(row["passed"] == row["expected"] for row in counts)
+    with database(tmp_path) as db:
+        db.execute("""UPDATE source_fetches SET info=json_set(info, '$.status', '403')
+                      WHERE json_extract(info, '$.status')='200'""")
+        db.commit()
+    rejected = tmp_path / "blocked"
+    build(tmp_path, result["run_id"], 9, rejected)
+    assert all(
+        row["passed"] == "0" for row in csv_read(rejected / "evidence-counts.csv")
+    )
+
+
 def test_repeatable_historical_pack_and_review_validation(tmp_path):
     root = tmp_path / "data"
     folder = tmp_path / "review"

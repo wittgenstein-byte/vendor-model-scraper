@@ -27,6 +27,57 @@ from core.sources import (
 from web.app import create_app
 
 
+def test_latest_snapshot_keeps_catalog_and_nested_proofs_after_outage(tmp_path):
+    stamp = "2026-12-18T00:00:00+00:00"
+    catalog, detail, expired = [
+        archive(tmp_path, body)[0] for body in (b"catalog", b"detail", b"unused")
+    ]
+    model = {
+        "provenance": {"display_name": {"raw_sha256": catalog}},
+        "context_window": {"choices": [{"evidence": {"raw_sha256": detail}}]},
+    }
+    with database(tmp_path) as db:
+        for rid, status in [("first", "success"), ("second", "source_unavailable")]:
+            db.execute(
+                "INSERT INTO runs(run_id,vendor,status,started,trigger) VALUES(?,?,?,?,?)",
+                (rid, "test", status, stamp, "fixture"),
+            )
+        db.execute(
+            "INSERT INTO snapshots VALUES('first','test','one',?)", (json.dumps(model),)
+        )
+        for sha in (catalog, detail, expired):
+            db.execute(
+                "INSERT INTO source_fetches VALUES('first','test',?,?,'{}')",
+                (sha, stamp),
+            )
+        cleanup(db, tmp_path, "2029-01-01T00:00:00+00:00")
+    assert read_raw(tmp_path, catalog) == "catalog"
+    assert read_raw(tmp_path, detail) == "detail"
+    with pytest.raises(FileNotFoundError):
+        read_raw(tmp_path, expired)
+
+
+def test_disabled_vendors_excluded_from_all_entry_points(tmp_path):
+    from fastapi.testclient import TestClient
+
+    enabled = set(vendors())
+    with TestClient(create_app(tmp_path, schedule=False)) as client:
+        catalog = client.get("/catalog").json()
+        for slug in set(catalog["directory"]) - enabled:
+            assert catalog["directory"][slug]["mode"] in {"disabled", "reference_only"}
+            with pytest.raises(ValueError, match="disabled"):
+                run(tmp_path, selected=slug, fixture=True)
+            response = client.post(
+                f"/run?vendor={slug}",
+                headers={"origin": "http://testserver", "x-local-run": "1"},
+            )
+            assert response.status_code == 404
+    assert set(run(tmp_path, fixture=True)) == enabled
+    daily = run(tmp_path, fixture=True, automatic=True, clock="00:00")
+    assert set(daily) == enabled
+    assert not run(tmp_path, fixture=True, automatic=True, clock="00:00")
+
+
 def test_scope():
     assert set(vendors()) == {"google", "openai"}
     for p in (ROOT / "tests/fixtures/google").glob("*.body"):

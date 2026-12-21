@@ -7,7 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 from itertools import pairwise
 
-from .evidence import evidence_error
+from .evidence import evidence_error, requires_price_basis
 
 FIELDS = (
     "context_window",
@@ -514,7 +514,7 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
             for p in row.get("prices", []):
                 key = identity(p), p.get("effective_from"), p.get("effective_to")
                 if not verified(p.get("evidence")) or (
-                    "basis_evidence" in p and not verified(p["basis_evidence"])
+                    requires_price_basis(p) and not verified(p.get("basis_evidence"))
                 ):
                     p["status"] = "parse_failed"
                     p.pop("evidence", None)

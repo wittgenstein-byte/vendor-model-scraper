@@ -3,13 +3,13 @@ import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.app import Busy, database, run
-from core.history import latest
+from core.history import error_counts, latest
 from core.sources import ROOT, read_raw, trusted, vendors
 
 
@@ -130,20 +130,29 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                     "last": last,
                 }
                 payload["models"].extend(models.values())
-                for r in db.execute(
-                    "SELECT * FROM runs WHERE vendor=? ORDER BY started DESC", (slug,)
-                ):
-                    payload["runs"].append(dict(r))
+                source_errors = {}
                 for r in db.execute(
                     "SELECT run_id,info FROM source_fetches WHERE vendor=? ORDER BY rowid DESC",
                     (slug,),
                 ):
                     info = json.loads(r["info"])
+                    if "error" in info:
+                        key = r["run_id"]
+                        source_errors[key] = source_errors.get(key, 0) + 1
                     if info.get("url") and not trusted(info["url"], cfg):
                         info["url"] = ""
                     payload["sources"].append(
                         dict(run_id=r["run_id"], vendor=slug, **info)
                     )
+                for r in db.execute(
+                    "SELECT * FROM runs WHERE vendor=? ORDER BY started DESC, rowid DESC",
+                    (slug,),
+                ):
+                    record = dict(r)
+                    record.update(
+                        error_counts(record, source_errors.get(r["run_id"], 0))
+                    )
+                    payload["runs"].append(record)
                 for table, key in (
                     ("model_changes", "changes"),
                     ("price_events", "events"),
@@ -156,6 +165,7 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                         )
                     )
         payload["runs"].sort(key=lambda r: r["started"], reverse=True)
-        return payload
+        # The catalog already consists entirely of JSON values from SQLite and YAML.
+        return JSONResponse(payload)
 
     return app

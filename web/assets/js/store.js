@@ -9,26 +9,28 @@ export function safeDecode(value) {
   }
 }
 
+export function priceWindow(catalog, nowMs) {
+  const anchor = catalog?.demo ? Date.parse(catalog.events?.[0]?.detected_at) : nowMs;
+  const end = Number.isFinite(anchor) ? anchor : nowMs;
+  return { from: toThaiYmd(end - 29 * DAY_MS), to: toThaiYmd(end) };
+}
+
 export function parseRouteHash(hash, catalog, nowMs = Date.now()) {
   const raw = String(hash || "").replace(/^#/, "");
   const slashIdx = raw.indexOf("/");
   const rawPage = slashIdx === -1 ? raw : raw.slice(0, slashIdx);
   const rawParam = slashIdx === -1 ? "" : raw.slice(slashIdx + 1);
   const page = Object.hasOwn(PAGE_NAMES, rawPage) ? rawPage : "home";
-  const params = safeDecode(rawParam);
+  const adjustments = page === "events" && rawParam.endsWith("/adjustments");
+  const params = safeDecode(adjustments ? rawParam.split("/")[0] : rawParam);
   const filters = {};
   const vendors = catalog?.vendors || {};
   if (Object.hasOwn(vendors, params)) {
     filters.vendor = params;
   }
   if (page === "events") {
-    const anchor =
-      catalog?.demo && catalog?.events?.length
-        ? Date.parse(catalog.events[0].detected_at)
-        : nowMs;
-    const baseMs = Number.isFinite(anchor) ? anchor : nowMs;
-    const from = toThaiYmd(baseMs - 30 * DAY_MS);
-    if (from) filters.from = from;
+    Object.assign(filters, priceWindow(catalog, nowMs));
+    if (adjustments) filters.event = "adjustments";
   }
   if (page === "changes") {
     const runs = catalog?.runs || [];

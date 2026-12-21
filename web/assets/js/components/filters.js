@@ -41,7 +41,12 @@ export function renderFilterBar(extra = "", dates = false, { filters = {}, vendo
 }
 
 export function matchesFilters(item, keys, dateField, filters = {}) {
-  if (!keys.every((k) => !filters[k] || filters[k] === item[k])) return false;
+  for (const key of keys) {
+    if (!filters[key]) continue;
+    if (key === "event" && filters.event === "adjustments") {
+      if (!["increase", "decrease"].includes(item.event)) return false;
+    } else if (filters[key] !== item[key]) return false;
+  }
   if (!dateField) return true;
   const day = toThaiYmd(item[dateField]);
   if (!day) return false;

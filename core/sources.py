@@ -265,6 +265,8 @@ class Replay:
         if url not in self.files:
             raise Unavailable("no fixture")
         meta = self.files[url]
+        if meta["status"] not in (200, "200"):
+            raise Unavailable(f"HTTP {meta['status']} in fixture")
         body = (self.folder / meta["file"]).read_bytes()
         sha, text, cleaned = archive(
             self.root, gzip.decompress(body) if meta["file"].endswith(".gz") else body
@@ -277,7 +279,7 @@ class Replay:
                 "model_ids": list(ids),
                 "url": url,
                 "fetched_at": meta["utc"],
-                "status": meta["status"],
+                "status": 200,
                 "sha": sha,
                 "redacted": cleaned or meta.get("redacted", False),
                 "seconds": 0,

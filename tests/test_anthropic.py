@@ -44,6 +44,14 @@ def test_anthropic_replay_and_evidence(tmp_path):
         assert models[HAIKU]["max_output_tokens"]["status"] == "ok"
         assert models[SONNET]["aliases"] == ["claude-sonnet-4-0"]
         assert models[SONNET]["lifecycle"] == "retired"
+        assert result["anthropic"]["model_errors"] == 1
+        assert any(
+            msg.startswith("V-13") for msg in models[SONNET]["validation"]["messages"]
+        )
+        assert not db.execute(
+            "SELECT 1 FROM price_events WHERE vendor='anthropic' AND model_id=?",
+            (SONNET,),
+        ).fetchone()
         assert models[SONNET]["replacement_models"]["values"] == [OPUS]
         assert models[SONNET]["confirmed_shutdown_date"]["value"] == "2026-11-30"
         prices = {p["component"]: p for p in opus["prices"]}

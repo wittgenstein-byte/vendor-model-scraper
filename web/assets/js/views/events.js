@@ -65,7 +65,10 @@ export function renderEventsView(state, ctx) {
   const filters = state.filters;
   const extra = ["model_id", "component", "event"]
     .map((k) =>
-      renderSelect(k, "ทุก" + FIELD_NAMES[k], db.events.map((e) => e[k]), {
+      renderSelect(k, "ทุก" + FIELD_NAMES[k], [
+        ...(k === "event" ? ["adjustments"] : []),
+        ...db.events.map((e) => e[k]),
+      ], {
         filters,
         vendors: db.vendors,
       }),

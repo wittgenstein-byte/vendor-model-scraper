@@ -12,6 +12,15 @@ PROOF_FIELDS = (
 )
 
 
+def requires_price_basis(price):
+    return "basis_evidence" in price or price.get("raw_unit") in {
+        "multiple_of_input",
+        "multiple_of_standard",
+        "discount_from_standard",
+        "premium_over_standard",
+    }
+
+
 def evidence_error(proof, config, root, documents, cache):
     if not isinstance(proof, dict) or not all(
         isinstance(proof.get(key), str) and proof[key].strip() for key in PROOF_FIELDS

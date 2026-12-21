@@ -312,12 +312,85 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert "[object Object]" not in home_text
             assert page.locator('a.ref:not([target="_blank"])').count() == 0
             assert page.locator("a.ref").count() > 0
+            google_card = directory.locator('[data-vendor="google"]')
+            assert "18 รุ่น" in google_card.inner_text()
+            assert "สำเร็จล่าสุด" in google_card.inner_text()
+            assert google_card.locator('a[href="#changes/google"]').count() == 1
+            assert google_card.locator('a[href="#runs/google"]').count() == 1
+            # Compare every page to snapshot evidence, including secondary links.
+            overview_audit = page.evaluate("""() => {
+                const issues = [];
+                const models = new Map(db.models.map(m => [m.vendor + "/" + m.model_id, m]));
+                const keys = tables[0].rows.map(({cells}) => cells.vendor.value + "/" + cells.model_id.value);
+                let i = 0;
+                for (let remaining = keys.length; remaining > 0; remaining--) {
+                    for (const row of document.querySelectorAll(".overview-table tbody tr")) {
+                        const m = models.get(keys[i++]);
+                        const refs = [...row.querySelectorAll("a.ref")];
+                        const raw = [...row.querySelectorAll("a.raw")];
+                        const proofs = m.provenance;
+                        const expected = [proofs.model_id, proofs.display_name, proofs.lifecycle];
+                        if (m.confirmed_shutdown_date?.status === "ok") expected.push(proofs.confirmed_shutdown_date);
+                        else if (m.earliest_shutdown_date?.status === "ok") expected.push(proofs.earliest_shutdown_date);
+                        if (m.replacement_models?.status === "ok") {
+                            expected.push(...proofs.replacement_models.map(r => r.evidence));
+                        }
+                        for (const proof of expected.filter(Boolean)) {
+                            const idx = refs.findIndex(a => a.href.split("#")[0] === proof.source_url.split("#")[0]
+                                && a.rel === "noopener noreferrer" && a.target === "_blank");
+                            if (idx < 0 || raw[idx]?.pathname !== "/raw/" + proof.raw_sha256) issues.push(m.model_id);
+                            else { refs.splice(idx, 1); raw.splice(idx, 1); }
+                        }
+                    }
+                    const next = document.querySelector('[data-key="next"]');
+                    if (!next || next.disabled) break;
+                    next.click();
+                }
+                return [issues, i, db.models.length];
+            }""")
+            issues, checked, expected = overview_audit
+            assert not issues and checked == expected and checked > 50
+            with page.expect_download() as overview:
+                page.locator('[data-action="csv"]').click()
+            rows = list(csv.DictReader(io.StringIO(overview.value.path().read_text("utf-8-sig"))))
+            assert len(rows) == expected
+            assert all(row["source_url"] and row["fetched_at"] for row in rows)
+            assert page.evaluate("""() => {
+                const google = db.runs.find(r => r.vendor === "google");
+                const openai = db.runs.find(r => r.vendor === "openai");
+                return [google.source_errors, google.model_errors, openai.source_errors, openai.model_errors];
+            }""") == [18, 0, 0, 2]
+            while page.locator('[data-key="prev"]').is_enabled():
+                page.locator('[data-key="prev"]').click()
             assert page.evaluate(
                 "() => document.documentElement.scrollWidth <= window.innerWidth"
             )
             if shots:
+                page.evaluate("window.scrollTo(0, 0)")
                 page.screenshot(path=shots / "d01_overview_6vendors.png")
             page.clock.set_fixed_time("2026-12-31T17:30:00Z")  # Jan 1, 2027 in Bangkok
+            page.evaluate("""() => {
+                db.demo = false;
+                const event = (vendor, detected_at, event) => ({vendor, detected_at, event});
+                db.events = [
+                    event("google", "2026-12-02T16:59:59Z", "increase"),
+                    event("google", "2026-12-02T17:00:00Z", "increase"),
+                    event("google", "2026-12-31T17:00:00Z", "decrease"),
+                    event("google", "2026-12-31T17:00:00Z", "added"),
+                    event("openai", "2026-12-31T17:00:00Z", "decrease"),
+                ];
+                db.runs.unshift({...db.vendors.google.last, status:"source_unavailable"});
+                render();
+            }""")
+            assert "ใช้ข้อมูลเก่า" in google_card.inner_text()
+            assert "ยังสรุปการเปลี่ยนแปลงไม่ได้" in google_card.inner_text()
+            google_card.get_by_text("ปรับราคา 2 ครั้งใน 30 วัน").click()
+            page.wait_for_selector('[data-filter="event"]')
+            assert vendor_filter.input_value() == "google"
+            assert page.locator('[data-filter="event"]').input_value() == "adjustments"
+            assert page.locator("tbody tr").count() == 2
+            page.goto(base + "/#home")
+            page.wait_for_selector(".overview-table")
             page.evaluate("""() => {
                 const google = db.models.find(m => m.vendor === "google");
                 const openai = db.models.find(m => m.vendor === "openai");
@@ -361,6 +434,13 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             page.locator("#query").fill("shared-id")
             assert page.locator(".overview-table tbody tr").count() == 1
             assert watch.locator("strong").inner_text() == "0"
+            with page.expect_download() as filtered:
+                page.locator('[data-action="csv"]').click()
+            filtered_rows = list(csv.DictReader(io.StringIO(filtered.value.path().read_text("utf-8-sig"))))
+            assert len(filtered_rows) == 1
+            assert filtered_rows[0]["vendor"] == "google"
+            assert filtered_rows[0]["model_id"] == "shared-id"
+            assert filtered_rows[0]["confirmed_shutdown_date"] == "2027-01-01"
             page.locator(".overview-model").click()
             page.locator('#eyebrow a[href="#home"]').click()
             assert page.locator("#query").input_value() == "shared-id"

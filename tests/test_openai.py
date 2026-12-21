@@ -28,13 +28,56 @@ def test_openai_replay_and_multi_vendor_acceptance(tmp_path):
         assert luna["max_output_tokens"]["value"] == 128000
         assert luna["knowledge_cutoff"]["values"][0]["value"] == "2026-05-18"
         assert luna["reasoning"]["default"] == "medium"
+        sol = models["gpt-6.2-sol"]
+        assert sol["reasoning"]["supported"] is True
+        assert sol["reasoning"]["control"] is None
+        assert sol["reasoning"]["levels"] == []
+        assert sol["reasoning"]["default"] is None
+        assert sol["provenance"]["reasoning"]["excerpt"] == "- Reasoning token support"
         assert models["gpt-6.3-astra"]["reasoning"]["default"] is None
+        joint = [
+            p
+            for p in models["gpt-6.3-astra"]["prices"]
+            if p["condition"].get("endpoint") == "data_residency+fedramp"
+            and p["component"] == "input"
+        ]
+        assert {p["amount_usd"] for p in joint} == {"8.80", "17.60"}
+        assert all("when both apply" in p["evidence"]["excerpt"] for p in joint)
+        assert all("background_window_hours" not in p["condition"] for p in joint)
         assert models["gpt-image-2"]["context_window"]["status"] == "not_applicable"
         assert (
             models["gpt-5.4-nano"]["confirmed_shutdown_date"]["value"] == "2027-04-01"
         )
         assert models["gpt-5.4-nano"]["replacement_models"]["values"] == ["gpt-6-luna"]
-        standard = [p for p in luna["prices"] if p["service_tier"] == "standard"]
+        standard = [
+            p
+            for p in luna["prices"]
+            if p["service_tier"] == "standard"
+            and "background_window_hours" not in p["condition"]
+        ]
+        discounted = [
+            p for p in luna["prices"] if "background_window_hours" in p["condition"]
+        ]
+        assert {
+            (
+                p["condition"]["background_window_hours"],
+                p["condition"]["prompt_tokens"],
+            ): p["amount_usd"]
+            for p in discounted
+            if p["component"] == "input"
+        } == {
+            (2, "<=272000"): "0.07",
+            (8, "<=272000"): "0.06",
+            (2, ">272000"): "0.14",
+            (8, ">272000"): "0.12",
+        }
+        assert all(
+            p["basis_evidence"] and p["service_tier"] == "standard" for p in discounted
+        )
+        assert not any(
+            "background_window_hours" in p["condition"]
+            for p in models["gpt-6-cyber"]["prices"]
+        )
         assert {
             p["condition"]["prompt_tokens"]: p["amount_usd"]
             for p in standard
@@ -76,6 +119,53 @@ def test_openai_replay_and_multi_vendor_acceptance(tmp_path):
         data = client.get("/catalog").json()
         assert set(data["vendors"]) == {"google", "openai"}
         assert any(m["model_id"] == "gpt-6-luna" for m in data["models"])
+
+
+def test_openai_reasoning_requires_positive_model_specific_evidence():
+    text = (
+        "Model ID: `test-model`\n\n## Model details\n"
+        "- No reasoning token support\n\n## Examples\n- Reasoning token support\n"
+    )
+    doc = Document(
+        "https://docs.invalid/model",
+        "http_markdown",
+        text,
+        "2026-12-18T12:00:00Z",
+        "synthetic",
+        ("test-model",),
+    )
+    (row,) = parse("detail", doc)
+    assert "reasoning" not in row["values"]
+
+
+def test_missing_adjustment_basis_blocks_price_history(tmp_path, monkeypatch):
+    from adapters import openai
+
+    combine = openai.combine
+
+    def drop_basis(fragments):
+        combine(fragments)
+        for row in fragments:
+            if row["model_id"] == "gpt-6-luna":
+                for price in row.get("prices", []):
+                    if price.get("raw_unit") == "discount_from_standard":
+                        del price["basis_evidence"]
+
+    monkeypatch.setattr(openai, "combine", drop_basis)
+    run(tmp_path, selected="openai", fixture=True)
+    with database(tmp_path) as db:
+        _, models = latest(db, "openai")
+        luna = models["gpt-6-luna"]
+        assert any(m.startswith("V-14") for m in luna["validation"]["messages"])
+        discounts = [
+            p for p in luna["prices"] if "background_window_hours" in p["condition"]
+        ]
+        assert discounts and all(
+            p["status"] == "parse_failed" and "amount_usd" not in p for p in discounts
+        )
+        assert not db.execute(
+            "SELECT 1 FROM price_events WHERE model_id='gpt-6-luna'"
+        ).fetchone()
 
 
 def test_openai_wrong_detail_and_missing_prices(tmp_path):
