@@ -263,7 +263,7 @@ def test_dashboard_deprecation_links(tmp_path, run_notice):
             .endswith("/deprecations")
         )
         assert (
-            confirmed.get_by_role("link", name="2027-05-16")
+            confirmed.get_by_role("link", name="16 พ.ค. 2027")
             .get_attribute("href")
             .split("#")[0]
             .endswith("/changelog.md")
@@ -281,6 +281,6 @@ def test_dashboard_deprecation_links(tmp_path, run_notice):
 
         page.goto("http://localhost/#changes")
         change = page.get_by_role("row").filter(has_text="วันปิดที่ยืนยันแล้ว").first
-        assert change.get_by_role("link", name="2027-05-14").is_visible()
-        assert change.get_by_role("link", name="2027-05-16").is_visible()
+        assert change.get_by_role("link", name="14 พ.ค. 2027").is_visible()
+        assert change.get_by_role("link", name="16 พ.ค. 2027").is_visible()
         browser.close()

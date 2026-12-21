@@ -42,6 +42,7 @@ def test_local_ui(tmp_path):
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             page.goto(base)
             page.wait_for_selector("table", timeout=7000)
+            theme = page.locator("#theme")
             vendor_filter = page.locator('select[data-filter="vendor"]')
             assert vendor_filter.locator("option").count() == 9
             for slug, status in (
@@ -55,6 +56,36 @@ def test_local_ui(tmp_path):
                 assert page.locator("#refresh").is_disabled() == (slug != "google")
             vendor_filter.select_option("")
             assert page.locator("#refresh").is_enabled()
+            switch_theme = theme.locator("summary")
+            light = theme.get_by_role("button", name="ธีมสว่าง")
+            dark = theme.get_by_role("button", name="ธีมมืด")
+            system = theme.get_by_role("button", name="ธีมตามระบบ")
+            page.emulate_media(color_scheme="dark")
+            page.wait_for_selector("html[data-theme='dark'] table")
+            switch_theme.focus()
+            page.keyboard.press("Enter")
+            assert light.is_visible()
+            page.keyboard.press("Escape")
+            assert not light.is_visible()
+            switch_theme.click()
+            light.click()
+            assert theme.get_attribute("data-mode") == "light"
+            assert theme.locator('[data-icon="light"]').is_visible()
+            assert page.locator("html").get_attribute("data-theme") == "light"
+            page.reload()
+            page.wait_for_selector("table")
+            assert theme.get_attribute("data-mode") == "light"
+            assert page.locator("html").get_attribute("data-theme") == "light"
+            switch_theme.click()
+            assert light.get_attribute("aria-pressed") == "true"
+            dark.click()
+            assert theme.locator('[data-icon="dark"]').is_visible()
+            assert page.locator("html").get_attribute("data-theme") == "dark"
+            switch_theme.click()
+            system.click()
+            assert page.locator("html").get_attribute("data-theme") == "dark"
+            page.emulate_media(color_scheme="light")
+            page.wait_for_selector("html[data-theme='light'] table")
             for tab in ["home", "events", "changes", "runs", "models"]:
                 page.locator(f'nav a[href="#{tab}"]').click()
                 page.wait_for_selector("table", timeout=5000)
@@ -253,9 +284,9 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 else None,
             )
 
-            # 1. D-01 Overview: all 6 vendors rendered cleanly with zero overflow.
+            # 1. Overview: the catalog combines enabled vendors.
             page.goto(base)
-            page.wait_for_selector(".vendor-card", timeout=7000)
+            page.wait_for_selector(".overview-table", timeout=7000)
             directory = page.locator(".provider-directory")
             assert directory.locator("li").count() == 8
             assert directory.locator('[data-mode="reference_only"]').count() == 2
@@ -277,10 +308,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 assert vendor_filter.locator(f'option[value="{slug}"]').inner_text() == (
                     cfg["display_name"] + " · เปิดใช้งาน"
                 )
-            assert page.locator(".vendor-card").count() == len(configs)
-            home_text = page.locator("body").inner_text()
-            for cfg in configs.values():
-                assert cfg["display_name"] in home_text
+            home_text = page.locator(".overview-table").inner_text()
             assert "[object Object]" not in home_text
             assert page.locator('a.ref:not([target="_blank"])').count() == 0
             assert page.locator("a.ref").count() > 0
@@ -289,6 +317,62 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             )
             if shots:
                 page.screenshot(path=shots / "d01_overview_6vendors.png")
+            page.clock.set_fixed_time("2026-12-31T17:30:00Z")  # Jan 1, 2027 in Bangkok
+            page.evaluate("""() => {
+                const google = db.models.find(m => m.vendor === "google");
+                const openai = db.models.find(m => m.vendor === "openai");
+                const shutdown = (value) => ({status: "ok", precision: "day", value});
+                db.vendors.xai.last = null;
+                db.runs = db.runs.filter(run => run.vendor !== "xai");
+                db.models = [
+                    {...google, model_id: "shared-id", display_name: "Google test model",
+                     lifecycle: "deprecated", earliest_shutdown_date: null,
+                     confirmed_shutdown_date: shutdown("2027-01-01"),
+                     replacement_models: {status: "ok", values: ["successor"]}},
+                    {...openai, model_id: "shared-id", display_name: "OpenAI test model",
+                     lifecycle: "deprecated", confirmed_shutdown_date: null,
+                     earliest_shutdown_date: shutdown("2027-02-01")},
+                    {...openai, model_id: "successor", display_name: "OpenAI successor",
+                     confirmed_shutdown_date: shutdown("2027-02-01")},
+                    {...google, model_id: "successor", display_name: "Google successor",
+                     confirmed_shutdown_date: shutdown("2027-01-31")},
+                ];
+                render();
+            }""")
+            soon = page.locator('[data-key="soon"]')
+            watch = page.locator('[data-key="watch"]')
+            assert configs["xai"]["display_name"] in page.locator("#alert").inner_text()
+            assert soon.locator("strong").inner_text() == "2"
+            assert watch.locator("strong").inner_text() == "1"
+            soon.focus()
+            page.keyboard.press("Enter")
+            assert soon.get_attribute("aria-pressed") == "true"
+            assert soon.evaluate("(el) => el === document.activeElement")
+            assert page.locator(".overview-table tbody tr").count() == 2
+            assert "วันนี้" in page.locator(".overview-table tbody tr").first.inner_text()
+            google_row = page.locator(".overview-table tbody tr").first
+            assert google_row.locator('a[href$="google%2Fsuccessor"]').count() == 1
+            soon.click()
+            watch.click()
+            assert page.locator(".overview-table tbody tr").count() == 1
+            assert "อาจยุติบริการ 1 ก.พ. 2027" in page.locator(".overview-table").inner_text()
+            watch.click()
+            vendor_filter.select_option("google")
+            page.locator("#query").fill("shared-id")
+            assert page.locator(".overview-table tbody tr").count() == 1
+            assert watch.locator("strong").inner_text() == "0"
+            page.locator(".overview-model").click()
+            page.locator('#eyebrow a[href="#home"]').click()
+            assert page.locator("#query").input_value() == "shared-id"
+            assert vendor_filter.input_value() == "google"
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.evaluate(
+                "() => document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            assert page.locator(".overview-mobile-label").first.is_visible()
+            page.set_viewport_size({"width": 1400, "height": 920})
+            page.reload()
+
 
             # 2. D-02 Models: Perplexity, DeepSeek, xAI, OpenAI non-reasoning.
             page.locator('nav a[href="#models"]').click()
