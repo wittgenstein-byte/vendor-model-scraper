@@ -1,0 +1,128 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.6 "Segoe UI", "Leelawadee UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: var(--green);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 29px;
+  line-height: 1.35;
+  letter-spacing: -0.6px;
+  margin-top: 4px;
+}
+
+h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+h3 {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+small,
+.muted,
+#freshness {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+button,
+input,
+select,
+summary {
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border-radius: 7px;
+  padding: 7px 12px;
+  border: 1px solid var(--control-line);
+  max-width: 100%;
+}
+
+button,
+select,
+summary {
+  cursor: pointer;
+}
+
+button:hover,
+summary:hover {
+  background: var(--control-hover);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: progress;
+}
+
+.primary {
+  background: var(--green);
+  border-color: var(--green);
+  color: #fff;
+  font-weight: 600;
+  padding: 10px 19px;
+}
+
+.primary:hover {
+  background: var(--green-hover);
+}
+
+input[type="search"] {
+  min-width: 205px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: fixed;
+  left: -9999px;
+  top: 8px;
+  z-index: var(--z-skip);
+  background: var(--green);
+  color: #fff;
+  padding: 8px 14px;
+  border-radius: 7px;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,16 @@
+vendor: anthropic
+display_name: Anthropic Claude API
+enabled: false
+official_domains: [platform.claude.com]
+token_abbrev_base: null
+not_published: []
+pricing_scope: {tier: standard, billing_tier: paid, region: null}
+sources:
+  - {id: models, url: 'https://platform.claude.com/docs/en/models/overview.md', method: http_markdown, provides: [model_id, display_name, category, lifecycle], required: true}
+  - {id: index, url: 'https://platform.claude.com/llms.txt', method: http_markdown, provides: []}
+  - {id: pricing, url: 'https://platform.claude.com/docs/en/about-claude/pricing.md', method: http_markdown, provides: [prices], required: true}
+  - {id: versions, url: 'https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions.md', method: http_markdown, provides: [aliases]}
+  - {id: deprecations, url: 'https://platform.claude.com/docs/en/about-claude/model-deprecations.md', method: http_markdown, provides: [lifecycle, confirmed_shutdown_date, replacement_models]}
+  - {id: effort, url: 'https://platform.claude.com/docs/en/build-with-claude/effort.md', method: http_markdown, provides: [reasoning]}
+  - {id: thinking, url: 'https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting.md', method: http_markdown, provides: [reasoning]}
+  - {id: detail, url: 'https://platform.claude.com/docs/en/models/{slug}/overview.md', method: http_markdown, provides: [context_window, max_input_tokens, max_output_tokens, knowledge_cutoff]}

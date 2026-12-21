@@ -1,0 +1,54 @@
+export class ApiError extends Error {
+  constructor(message, { status = 0, cause } = {}) {
+    super(message, cause ? { cause } : undefined);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export function createCatalogApi(fetchFn = (...args) => fetch(...args)) {
+  return {
+    async fetchCatalog({ signal } = {}) {
+      let res;
+      try {
+        res = await fetchFn("/catalog", signal ? { signal } : undefined);
+      } catch (err) {
+        if (err?.name === "AbortError") throw err;
+        throw new ApiError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้", { cause: err });
+      }
+      if (!res.ok) {
+        throw new ApiError(`อ่านข้อมูลไม่สำเร็จ (HTTP ${res.status})`, {
+          status: res.status,
+        });
+      }
+      try {
+        return await res.json();
+      } catch (err) {
+        throw new ApiError("รูปแบบข้อมูลจากเซิร์ฟเวอร์ไม่ถูกต้อง", {
+          status: res.status,
+          cause: err,
+        });
+      }
+    },
+
+    async triggerRun({ vendor } = {}) {
+      const qs = vendor ? `?vendor=${encodeURIComponent(vendor)}` : "";
+      let res;
+      try {
+        res = await fetchFn(`/run${qs}`, {
+          method: "POST",
+          headers: { "X-Local-Run": "1" },
+        });
+      } catch (err) {
+        throw new ApiError("เริ่มงานไม่ได้ (เชื่อมต่อเซิร์ฟเวอร์ล้มเหลว)", {
+          cause: err,
+        });
+      }
+      return {
+        ok: res.ok,
+        busy: res.status === 409,
+        status: res.status,
+      };
+    },
+  };
+}

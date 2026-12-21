@@ -5,11 +5,13 @@ import io
 import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import uvicorn
 
 from core.app import run
+from core.sources import vendors
 from web.app import create_app
 
 
@@ -70,6 +72,7 @@ def test_local_ui(tmp_path):
             page.wait_for_selector("#query")
             page.evaluate("""() => {
                 const m = db.models[0]
+                m.provenance.model_id.excerpt = "<script>window.excerptExecuted = true</script>"
                 db.models = Array.from({length: 1000}, (_, i) =>
                     ({...m, model_id: "test-" + i, display_name: "<script>alert(1)</script>"}))
                 render()
@@ -77,6 +80,12 @@ def test_local_ui(tmp_path):
             assert page.locator("tbody tr").count() == 50
             assert page.locator("tbody script").count() == 0
             assert "<script>" in page.locator("tbody").inner_text()
+            page.locator("tbody a.ref").first.focus()
+            assert (
+                "<script>window.excerptExecuted = true</script>"
+                in page.locator("#tooltip").inner_text()
+            )
+            assert page.evaluate("() => window.excerptExecuted") is None
             with page.expect_download() as dl:
                 page.evaluate("""() => {
                     const t = tables[0]
@@ -88,6 +97,336 @@ def test_local_ui(tmp_path):
             assert "'=HYPERLINK" in data
             assert len(list(csv.reader(io.StringIO(data)))) == 10001
             assert not errors, errors
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+@pytest.mark.browser
+def test_frontend_fault_isolation(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    run(tmp_path, fixture=True)
+    config = uvicorn.Config(
+        create_app(tmp_path, True), host="127.0.0.1", port=0, log_level="error"
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel=os.getenv("VMS_BROWSER", "chrome"), headless=True
+            )
+            page = browser.new_page(viewport={"width": 1400, "height": 920})
+            errors = []
+            page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+            # 1. Corrupt widget is isolated without crashing sibling panels or navigation.
+            page.goto(f"{base}/#detail/google%2Fgemini-4-carbon")
+            page.wait_for_selector("table", timeout=7000)
+            page.evaluate("""() => {
+                const m = db.models.find(item => item.model_id === "gemini-4-carbon");
+                window.__origPrices = m.prices;
+                Object.defineProperty(m, "prices", {
+                    configurable: true,
+                    get() { throw new Error("corrupt prices payload"); }
+                });
+                render();
+            }""")
+            error_panel = page.locator('[data-error-boundary="ราคาและเงื่อนไข"]')
+            assert error_panel.is_visible()
+            assert "corrupt prices payload" in error_panel.inner_text()
+            assert page.get_by_role("heading", name="ข้อมูลโมเดล").is_visible()
+            assert page.get_by_role("heading", name="เหตุการณ์ราคา").is_visible()
+            assert page.locator("nav a").count() == 5
+            page.evaluate("""() => {
+                const m = db.models.find(item => item.model_id === "gemini-4-carbon");
+                Object.defineProperty(m, "prices", {
+                    configurable: true,
+                    writable: true,
+                    value: window.__origPrices
+                });
+            }""")
+
+            # 2. Malformed hash escape does not throw URIError.
+            page.goto(f"{base}/#detail/%E0%A4%A")
+            page.wait_for_selector("#view", timeout=5000)
+            assert "ไม่พบโมเดลนี้ในข้อมูลล่าสุด" in page.locator("#view").inner_text()
+
+            # 3. Search input DOM node stays mounted and focused while filtering.
+            page.goto(f"{base}/#models")
+            page.wait_for_selector("#query", timeout=5000)
+            page.evaluate('() => { window.__queryEl = document.querySelector("#query"); }')
+            page.locator("#query").click()
+            page.keyboard.type("carbon")
+            assert page.evaluate(
+                "() => window.__queryEl === document.querySelector('#query') && document.activeElement === window.__queryEl"
+            )
+            assert page.locator("tbody tr").count() == 1
+            assert page.evaluate("() => tables[0].rows.length") == 1
+
+            # 4. Refresh button recovers cleanly when POST /run fails on the network.
+            page.route("**/run*", lambda route: route.abort())
+            page.locator("#refresh").click()
+            page.wait_for_selector("#alert .notice-error", timeout=5000)
+            assert not page.locator("#refresh").is_disabled()
+            assert "เริ่มงานไม่ได้" in page.locator("#alert").inner_text()
+
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+@pytest.mark.browser
+def test_multivendor_ui_all_six_vendors(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    configs = {
+        slug: {**cfg, "enabled": True}
+        for slug, cfg in vendors(include_disabled=True).items()
+    }
+    assert set(configs) >= {
+        "google",
+        "openai",
+        "anthropic",
+        "perplexity",
+        "deepseek",
+        "xai",
+    }
+    run(tmp_path, fixture=True, configs=configs)
+    config = uvicorn.Config(
+        create_app(tmp_path, True, configs=configs),
+        host="127.0.0.1",
+        port=0,
+        log_level="error",
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    shot_dir = os.getenv("VMS_SCREENSHOT_DIR")
+    shots = Path(shot_dir) if shot_dir else None
+    if shots:
+        shots.mkdir(parents=True, exist_ok=True)
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+        port = server.servers[0].sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel=os.getenv("VMS_BROWSER", "chrome"), headless=True
+            )
+            page = browser.new_page(viewport={"width": 1400, "height": 920})
+            page_errors = []
+            console_errors = []
+            page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+            page.on(
+                "console",
+                lambda msg: console_errors.append(msg.text)
+                if msg.type == "error"
+                else None,
+            )
+
+            # 1. D-01 Overview: all 6 vendors rendered cleanly with zero overflow.
+            page.goto(base)
+            page.wait_for_selector(".vendor-card", timeout=7000)
+            assert page.locator(".vendor-card").count() == len(configs)
+            home_text = page.locator("body").inner_text()
+            for cfg in configs.values():
+                assert cfg["display_name"] in home_text
+            assert "[object Object]" not in home_text
+            assert page.locator('a.ref:not([target="_blank"])').count() == 0
+            assert page.locator("a.ref").count() > 0
+            assert page.evaluate(
+                "() => document.documentElement.scrollWidth <= window.innerWidth"
+            )
+            if shots:
+                page.screenshot(path=shots / "d01_overview_6vendors.png")
+
+            # 2. D-02 Models: Perplexity, DeepSeek, xAI, OpenAI non-reasoning.
+            page.locator('nav a[href="#models"]').click()
+            page.wait_for_selector("#query", timeout=5000)
+            if shots:
+                page.screenshot(path=shots / "d02_models_all_vendors.png")
+
+            # Perplexity
+            page.locator('select[data-filter="vendor"]').select_option("perplexity")
+            pplx_text = page.locator("tbody").inner_text()
+            assert "perplexity/sonar" in pplx_text
+            assert "perplexity/hydra-1-flash" in pplx_text
+            assert "[object Object]" not in pplx_text
+            assert page.locator('a.ref:not([target="_blank"])').count() == 0
+
+            # DeepSeek
+            page.locator('select[data-filter="vendor"]').select_option("deepseek")
+            ds_row = page.locator("tbody tr").filter(has_text="deepseek-v4-pro").first
+            ds_text = ds_row.inner_text()
+            assert "1,048,576" in ds_text
+            assert "393,216" in ds_text
+            assert "Off-peak" in ds_text and "Peak" in ds_text
+            assert "$0.66" in ds_text and "$1.32" in ds_text
+            assert "[object Object]" not in ds_text
+            ds_row.locator("a.ref", has_text="Off-peak").first.focus()
+            assert "Chinese public holidays" in page.locator("#tooltip").inner_text()
+            with page.expect_download() as dl:
+                page.locator('[data-action="csv"]').first.click()
+            ds_raw = dl.value.path().read_bytes()
+            assert ds_raw.startswith(b"\xef\xbb\xbf")
+            ds_csv = list(csv.DictReader(io.StringIO(ds_raw.decode("utf-8-sig"))))
+            ds_pro = next(r for r in ds_csv if r["model_id"] == "deepseek-v4-pro")
+            assert "0.66" in ds_pro["input"] and "1.32" in ds_pro["input"]
+            assert "https://api-docs.deepseek.com" in ds_pro["source_url"]
+            assert ds_pro["fetched_at"]
+
+            # xAI
+            page.locator('select[data-filter="vendor"]').select_option("xai")
+            grok_row = page.locator("tbody tr").filter(has_text="grok-4.7").first
+            grok_text = grok_row.inner_text()
+            assert "500,000" in grok_text
+            assert "No text output limit" in grok_text
+            assert "2026-05" in grok_text
+            assert "<200000" in grok_text and ">=200000" in grok_text
+            assert "[object Object]" not in grok_text
+            assert page.locator('a.ref:not([target="_blank"])').count() == 0
+
+            # OpenAI non-reasoning model shows readable label + verified link (not blank).
+            page.locator('select[data-filter="vendor"]').select_option("openai")
+            page.fill("#query", "gpt-4.1")
+            gpt41_row = page.locator("tbody tr").filter(has_text="gpt-4.1").first
+            assert gpt41_row.locator("a.ref", has_text="ไม่รองรับ").count() >= 1
+
+            # 3. D-03 Detail: Perplexity literal & percent-encoded slash in model ID.
+            for hash_path in (
+                "#detail/perplexity/perplexity/sonar",
+                "#detail/perplexity%2Fperplexity%2Fsonar",
+            ):
+                page.goto(f"{base}/{hash_path}")
+                page.wait_for_selector("table", timeout=5000)
+                body = page.locator("body").inner_text()
+                assert "perplexity/sonar" in body
+                assert "Sonar" in body
+                assert "ไม่พบโมเดลนี้ในข้อมูลล่าสุด" not in body
+                assert "[object Object]" not in body
+                assert page.locator('a.ref:not([target="_blank"])').count() == 0
+
+            # 4. D-03 Detail: DeepSeek (defaults, mode defaults, aliases, schedule, basis_evidence).
+            page.goto(f"{base}/#detail/deepseek/deepseek-v4-pro")
+            page.wait_for_selector("table", timeout=5000)
+            ds_detail = page.locator("body").inner_text()
+            assert "Max output (ค่าเริ่มต้น)" in ds_detail
+            assert "65,536" in ds_detail
+            assert "8,192" in ds_detail and "131,072" in ds_detail
+            assert "medium → high" in ds_detail
+            assert "Chinese public holidays" in ds_detail
+            assert "อ้างอิงฐานราคา" in ds_detail
+            assert "[object Object]" not in ds_detail
+            assert '{"billing_tier"' not in ds_detail
+            assert '{"medium"' not in ds_detail
+            assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
+            assert page.locator(".basis-stack a.raw[target='_blank']").count() >= 1
+            with page.expect_download() as dl:
+                page.locator('[data-action="csv"]').nth(1).click()
+            prices_raw = dl.value.path().read_bytes()
+            assert prices_raw.startswith(b"\xef\xbb\xbf")
+            prices_rows = list(
+                csv.DictReader(io.StringIO(prices_raw.decode("utf-8-sig")))
+            )
+            assert len(prices_rows) >= 6
+            assert all(
+                r["source_url"] and r["fetched_at"] and r["basis_evidence"]
+                for r in prices_rows
+            )
+            if shots:
+                page.screenshot(
+                    path=shots / "d03_detail_deepseek_v4_pro.png", full_page=True
+                )
+
+            # 5. D-03 Detail: xAI Grok 4.7 (No text output limit link, US region, tools, basis_evidence).
+            page.goto(f"{base}/#detail/xai/grok-4.7")
+            page.wait_for_selector("table", timeout=5000)
+            xai_detail = page.locator("body").inner_text()
+            assert (
+                page.locator('a.ref[target="_blank"]', has_text="No text output limit").count()
+                >= 1
+            )
+            assert "US" in xai_detail
+            assert "web_search" in xai_detail and "code_execution" in xai_detail
+            assert "อ้างอิงฐานราคา" in xai_detail
+            assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
+            assert page.locator(".basis-stack a.raw[target='_blank']").count() >= 1
+            assert "[object Object]" not in xai_detail
+            assert '{"billing_tier"' not in xai_detail
+            series_options = page.locator('select[data-filter="series"] option').all_inner_texts()
+            assert all('{"' not in opt for opt in series_options)
+            if shots:
+                page.screenshot(
+                    path=shots / "d03_detail_xai_grok_4_7.png", full_page=True
+                )
+
+            # 6. Synthetic reasoning conflict & CSV formula injection protection.
+            page.evaluate("""() => {
+                const m = db.models.find(item => item.vendor === "xai" && item.model_id === "grok-4.7");
+                const baseProof = m.provenance.reasoning;
+                const altProof = {
+                    ...baseProof,
+                    source_url: "https://docs.grok.com/developers/model-capabilities/text/reasoning.md",
+                    locator: "Reasoning guide / grok-4.7",
+                    excerpt: "levels: low, medium, high",
+                };
+                m.reasoning = {
+                    status: "conflict",
+                    choices: [
+                        {
+                            value: { supported: true, control: "effort", levels: ["low", "medium", "high", "xhigh"], default: "high" },
+                            evidence: baseProof,
+                        },
+                        {
+                            value: { supported: true, control: "effort", levels: ["low", "medium", "high"], default: "medium" },
+                            evidence: altProof,
+                        },
+                    ],
+                };
+                m.prices[0].raw_label = "=HYPERLINK(\\"https://evil.example\\", \\"x\\")";
+                render();
+            }""")
+            reasoning_row = page.locator("tbody tr").filter(has_text="Thinking").first
+            reasoning_text = reasoning_row.inner_text()
+            assert "ข้อมูลขัดกัน" in reasoning_text
+            assert '{"control"' not in reasoning_text
+            assert reasoning_row.locator('a.ref[target="_blank"]').count() >= 2
+            with page.expect_download() as dl:
+                page.locator('[data-action="csv"]').nth(0).click()
+            spec_raw = dl.value.path().read_bytes()
+            assert spec_raw.startswith(b"\xef\xbb\xbf")
+            spec_rows = list(csv.DictReader(io.StringIO(spec_raw.decode("utf-8-sig"))))
+            thinking_csv = next(r for r in spec_rows if r["field"] == "Thinking")
+            assert (
+                "https://docs.grok.com/developers/model-capabilities/text/reasoning.md"
+                in thinking_csv["source_url"]
+            )
+            assert " | " in thinking_csv["source_url"]
+            assert thinking_csv["fetched_at"]
+
+            with page.expect_download() as dl:
+                page.locator('[data-action="csv"]').nth(1).click()
+            injected_csv = dl.value.path().read_bytes().decode("utf-8-sig")
+            assert "'=HYPERLINK" in injected_csv
+
+            assert not page_errors, page_errors
+            assert not console_errors, console_errors
             browser.close()
     finally:
         server.should_exit = True

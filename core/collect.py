@@ -12,10 +12,14 @@ def collect(config, fetcher, root, day, report):
     fragments = []
     documents = set()
     failed = defaultdict(set)
+    failures = defaultdict(list)
     required_failure = False
     seen = set()
+    catalog_ids = set()
+    linked_ids = set()
     while queue:
         (sid, url), ids = next(iter(queue.items()))
+        ids = list(dict.fromkeys(ids))
         del queue[(sid, url)]
         seen.add((sid, url))
         source = sources[sid]
@@ -34,21 +38,17 @@ def collect(config, fetcher, root, day, report):
             )
             for mid in ids or ["*"]:
                 failed[mid].update(source["provides"])
+                failures[mid].append(
+                    {"source": sid, "fields": source["provides"], "reason": str(exc)}
+                )
             if source.get("required"):
                 required_failure = True
                 break
             continue
         documents.add((doc.sha, doc.url, doc.at, doc.method))
         rows = adapter.parse(sid, doc)
-        if "knowledge_cutoff" in source["provides"]:
-            for row in rows:
-                row["checked_source"] = {
-                    "source": sid,
-                    "url": doc.url,
-                    "fetched_at": doc.at,
-                    "sha": doc.sha,
-                    "locator": " / ".join(source["provides"]),
-                }
+        for row in rows:
+            row["source"] = sid
         if source.get("required") and not rows:
             return "adapter_broken", []
         if (
@@ -59,12 +59,22 @@ def collect(config, fetcher, root, day, report):
             return "adapter_broken", []
         fragments.extend(rows)
         for row in rows:
+            mid = row["model_id"]
+            if row.get("catalog"):
+                catalog_ids.add(mid)
             if row.get("problem"):
                 report({"source": sid, "url": url, "error": row["problem"]})
-            for target, slug in row.get("links", []):
+            links = row.get("links", [])
+            if mid in catalog_ids and mid not in linked_ids and not links:
+                links = row.get("catalog_links", [])
+            if links:
+                linked_ids.add(mid)
+            for target, slug in links:
                 link = sources[target]["url"].replace("{slug}", slug)
                 if (target, link) not in seen:
-                    queue.setdefault((target, link), []).append(row["model_id"])
+                    queue.setdefault((target, link), []).append(mid)
     if required_failure:
         return "source_unavailable", []
-    return "success", merge(config, fragments, failed, root, documents, day)
+    if hasattr(adapter, "combine"):
+        adapter.combine(fragments)
+    return "success", merge(config, fragments, failed, root, documents, day, failures)

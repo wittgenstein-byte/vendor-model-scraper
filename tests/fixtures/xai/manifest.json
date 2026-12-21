@@ -1,0 +1,50 @@
+[
+  {
+    "url": "https://docs.grok.com/developers/models.md",
+    "sha256": "257db3a3d0de497652903de835b580a1c2edfdb8cac09001761b0a656a92db6c",
+    "file": "models.md.gz",
+    "utc": "2026-12-18T04:13:20.725612+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://docs.grok.com/developers/models/grok-4.7.md",
+    "sha256": "d2da2a7c85d8f163c0276d3e1f0939347a2f59e12c93f16b921e3d9ac682978c",
+    "file": "grok-4.7.md.gz",
+    "utc": "2026-12-18T04:13:22.438216+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://docs.grok.com/developers/pricing.md",
+    "sha256": "dcdf37168ff5381858f1dab431c92afe900b702e445460e3ab1d45ff2cfb352c",
+    "file": "pricing.md.gz",
+    "utc": "2026-12-18T04:13:24.096306+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://docs.grok.com/developers/model-capabilities/text/reasoning.md",
+    "sha256": "c0ae0bb17d89113d803e389a91371ccf8536c7a8e980ee0333afe68de4f2fd55",
+    "file": "reasoning.md.gz",
+    "utc": "2026-12-18T04:13:26.010695+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://docs.grok.com/developers/grok-4-7.md",
+    "sha256": "5d521e81f5034f114204369fb04d4cadec15fd58fe3d2865f8c93206e10fa79d",
+    "file": "grok-4-7.md.gz",
+    "utc": "2026-12-18T04:13:27.857543+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://docs.grok.com/llms.txt",
+    "sha256": "481aa0c7ca8a27b0af501b4769fa6f7f9e46c304e1cafa3b7369d423d232f931",
+    "file": "llms.txt.gz",
+    "utc": "2026-12-18T04:13:29.559715+00:00",
+    "status": 200,
+    "redacted": false
+  }
+]

@@ -1,0 +1,308 @@
+import { createCatalogApi } from "./js/api.js";
+import { renderIsolated } from "./js/components/boundary.js";
+import { NAV_ICONS, NAV_PAGES, PAGE_NAMES, POLL_INTERVAL_MS } from "./js/constants.js";
+import { downloadCsv } from "./js/csv.js";
+import { esc, formatThaiDate, label, refKey } from "./js/format.js";
+import { normalizeCatalog } from "./js/schema.js";
+import { createStore, parseRouteHash } from "./js/store.js";
+import { mountTooltip } from "./js/tooltip.js";
+import { renderChangesView } from "./js/views/changes.js";
+import { renderDetailView } from "./js/views/detail.js";
+import { renderEventsView } from "./js/views/events.js";
+import { renderHomeView } from "./js/views/home.js";
+import { MODEL_COLUMNS, renderModelsTable, renderModelsView } from "./js/views/models.js";
+import { renderRunsView } from "./js/views/runs.js";
+
+const VIEWS = Object.freeze({
+  home: renderHomeView,
+  models: renderModelsView,
+  events: renderEventsView,
+  detail: renderDetailView,
+  runs: renderRunsView,
+  changes: renderChangesView,
+});
+
+const $ = (id) => document.getElementById(id);
+
+const store = createStore();
+const api = createCatalogApi();
+mountTooltip($("tooltip"));
+
+let pollTimer = null;
+let loadController = null;
+
+function logBoundaryError(section, err) {
+  console.error(`[UI boundary] ${section}`, err);
+}
+
+function buildRenderContext(catalog, tableList) {
+  const modelsByKey = new Map();
+  for (const m of catalog.models) {
+    modelsByKey.set(refKey(m), m);
+  }
+  const state = store.get();
+  return {
+    nowMs: Date.now(),
+    sorting: state.sorting,
+    pageIdx: state.pageIdx,
+    modelsByKey,
+    domainsOf: (vendor) => catalog.vendors[vendor]?.domains || [],
+    vendorName: (vendor) => catalog.vendors[vendor]?.name || vendor,
+    registerTable(table) {
+      const idx = tableList.length;
+      tableList.push(table);
+      return idx;
+    },
+    onError: logBoundaryError,
+  };
+}
+
+function renderAlerts(state) {
+  const notices = [];
+  if (state.actionError) {
+    notices.push(`<div class="notice notice-error">${esc(state.actionError)}</div>`);
+  }
+  if (state.loadError) {
+    notices.push(`<div class="notice notice-error">${esc(state.loadError)}</div>`);
+  }
+  const db = state.catalog;
+  if (db) {
+    const entries = Object.entries(db.vendors);
+    const missing = [];
+    for (const [slug, v] of entries) {
+      const last = db.runs.find((r) => r.vendor === slug);
+      if (!last) {
+        missing.push(v.name);
+      } else if (last.status !== "success" && last.status !== "running") {
+        notices.push(
+          `<div class="notice">${esc(v.name)} · ${esc(label(last.status))}` +
+            (v.last
+              ? ` · ใช้ข้อมูลเก่า ณ ${formatThaiDate(v.last.finished)}`
+              : " · ยังไม่มีข้อมูลที่อ่านได้") +
+            "</div>",
+        );
+      }
+    }
+    if (missing.length === entries.length && entries.length > 0) {
+      notices.push('<div class="notice">ยังไม่มีข้อมูล กดดึงข้อมูลทั้งหมดเพื่อเริ่มต้น</div>');
+    } else if (missing.length > 0) {
+      notices.push(
+        `<div class="notice">ยังไม่มีข้อมูลสำหรับ ${esc(missing.join(", "))} · กดดึงข้อมูลเพื่อเริ่มต้น</div>`,
+      );
+    }
+  }
+  return notices.join("");
+}
+
+function renderNav(page) {
+  const nav = $("nav");
+  if (!nav) return;
+  nav.innerHTML = NAV_PAGES.map((p, i) => {
+    const selected = p === page || (page === "detail" && p === "models");
+    return (
+      `<a href="#${p}" class="${selected ? "selected" : ""}">` +
+      `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${NAV_ICONS[i]}"/></svg>` +
+      `${esc(PAGE_NAMES[p])}</a>`
+    );
+  }).join("");
+}
+
+function renderChrome(state) {
+  const db = state.catalog;
+  const titleEl = $("title");
+  const eyebrowEl = $("eyebrow");
+  const refreshEl = $("refresh");
+  const freshnessEl = $("freshness");
+  const alertEl = $("alert");
+
+  renderNav(state.page);
+  if (titleEl) titleEl.textContent = PAGE_NAMES[state.page] || PAGE_NAMES.home;
+  if (eyebrowEl && db) {
+    const vendorNames = Object.values(db.vendors).map((v) => v.name);
+    eyebrowEl.textContent = db.demo
+      ? `ข้อมูลทดสอบ · Phase 0${vendorNames.length > 1 ? ` · ${vendorNames.length} ผู้ให้บริการ` : ""}`
+      : vendorNames.length > 1
+        ? `ทะเบียนโมเดล (${vendorNames.length} ผู้ให้บริการ) · ${vendorNames.join(" · ")}`
+        : "ทะเบียนโมเดล / " + vendorNames.join(", ");
+  }
+  const busy = Boolean(
+    state.refreshing || db?.busy || db?.runs?.some((r) => r.status === "running"),
+  );
+  if (refreshEl) {
+    refreshEl.disabled = busy;
+    refreshEl.textContent = busy
+      ? "กำลังดึงข้อมูล…"
+      : db?.demo
+        ? "รันชุดทดสอบ"
+        : state.filters.vendor
+          ? "↻ ดึงข้อมูลรายนี้"
+          : "↻ ดึงข้อมูลทั้งหมด";
+  }
+  if (freshnessEl) {
+    freshnessEl.textContent = db?.runs?.length
+      ? `รอบล่าสุด ${formatThaiDate(db.runs[0].started)}`
+      : "";
+  }
+  if (alertEl) alertEl.innerHTML = renderAlerts(state);
+}
+
+function renderApp() {
+  const state = store.get();
+  renderChrome(state);
+  const viewEl = $("view");
+  if (!viewEl || !state.catalog) return;
+
+  store.ensureVisibleCols(MODEL_COLUMNS);
+  const tableList = [];
+  const ctx = buildRenderContext(state.catalog, tableList);
+  const viewFn = VIEWS[state.page] || VIEWS.home;
+
+  let result;
+  try {
+    result = viewFn(state, ctx);
+  } catch (err) {
+    logBoundaryError(PAGE_NAMES[state.page] || state.page, err);
+    result = {
+      bodyHtml: renderIsolated(
+        PAGE_NAMES[state.page] || state.page,
+        () => {
+          throw err;
+        },
+        { onError: logBoundaryError },
+      ),
+    };
+  }
+
+  store.setTables(tableList);
+  if (result.titleHtml != null && $("title")) $("title").innerHTML = result.titleHtml;
+  if (result.eyebrowHtml != null && $("eyebrow")) $("eyebrow").innerHTML = result.eyebrowHtml;
+  viewEl.innerHTML = result.bodyHtml;
+}
+
+function patchModelsTable() {
+  const slot = document.querySelector('[data-slot="models-table"]');
+  const state = store.get();
+  if (!slot || !state.catalog || state.page !== "models") {
+    renderApp();
+    return;
+  }
+  const tableList = [];
+  const ctx = buildRenderContext(state.catalog, tableList);
+  slot.innerHTML = renderIsolated("ตารางโมเดล", () => renderModelsTable(state, ctx), {
+    onError: logBoundaryError,
+  });
+  store.setTables(tableList);
+}
+
+function applyRoute() {
+  const state = store.get();
+  store.setRoute(parseRouteHash(location.hash, state.catalog));
+  renderApp();
+}
+
+async function load() {
+  clearTimeout(pollTimer);
+  if (loadController) loadController.abort();
+  loadController = new AbortController();
+  const signal = loadController.signal;
+
+  try {
+    const raw = await api.fetchCatalog({ signal });
+    const first = !store.get().catalog;
+    store.setCatalog(normalizeCatalog(raw));
+    if (first) applyRoute();
+    else renderApp();
+    const db = store.get().catalog;
+    if (db.busy || db.runs.some((r) => r.status === "running")) {
+      pollTimer = setTimeout(load, POLL_INTERVAL_MS);
+    }
+  } catch (err) {
+    if (err?.name === "AbortError") return;
+    store.setLoadError(err?.message || "อ่านข้อมูลไม่สำเร็จ โปรดลองอีกครั้ง");
+    renderChrome(store.get());
+    console.error(err);
+  } finally {
+    if (loadController?.signal === signal) loadController = null;
+  }
+}
+
+async function handleRefresh() {
+  const state = store.get();
+  store.setRefreshing(true);
+  store.setActionError(null);
+  renderChrome(store.get());
+  try {
+    const outcome = await api.triggerRun({ vendor: state.filters.vendor });
+    await load();
+    if (!outcome.ok && !outcome.busy) {
+      store.setActionError("เริ่มงานไม่ได้");
+      renderChrome(store.get());
+    }
+  } catch (err) {
+    store.setActionError(err?.message || "เริ่มงานไม่ได้");
+    console.error(err);
+  } finally {
+    store.setRefreshing(false);
+    renderChrome(store.get());
+  }
+}
+
+document.addEventListener("click", (ev) => {
+  const btn = ev.target.closest?.("[data-action]");
+  if (!btn) {
+    const tr = ev.target.closest?.("tr[data-href]");
+    if (tr && !ev.target.closest?.("a")) location.hash = tr.dataset.href;
+    return;
+  }
+  const { action, key } = btn.dataset;
+  if (action === "retry-load") {
+    store.setActionError(null);
+    load();
+    return;
+  }
+  const state = store.get();
+  const table = state.tables[btn.dataset.table];
+  if (action === "csv") {
+    if (table) downloadCsv(table, { vendor: state.filters.vendor });
+    return;
+  }
+  if (action === "columns") store.toggleColumnsPanel();
+  if (action === "sort" && table) store.toggleSort(table.id, key);
+  if ((action === "next" || action === "prev") && table) {
+    store.stepPage(table.id, action === "next" ? 1 : -1);
+  }
+  renderApp();
+});
+
+document.addEventListener("change", (ev) => {
+  const el = ev.target;
+  if (el.dataset?.filter) store.setFilter(el.dataset.filter, el.value);
+  else if (el.dataset?.col) store.toggleColumn(el.dataset.col, el.checked);
+  else return;
+  renderApp();
+});
+
+document.addEventListener("input", (ev) => {
+  if (ev.target?.id !== "query") return;
+  store.setSearchQuery(ev.target.value);
+  patchModelsTable();
+});
+
+const refreshBtn = $("refresh");
+if (refreshBtn) refreshBtn.addEventListener("click", handleRefresh);
+window.addEventListener("hashchange", applyRoute);
+
+// Minimal compatibility facade for existing Playwright browser checks.
+Object.defineProperty(globalThis, "db", {
+  configurable: true,
+  get: () => store.get().catalog,
+  set: (value) => store.setCatalog(normalizeCatalog(value)),
+});
+Object.defineProperty(globalThis, "tables", {
+  configurable: true,
+  get: () => store.get().tables,
+});
+globalThis.render = renderApp;
+globalThis.saveCSV = (table) => downloadCsv(table, { vendor: store.get().filters.vendor });
+
+load();

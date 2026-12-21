@@ -1,0 +1,274 @@
+[
+  {
+    "url": "https://developers.openai.com/api/docs/models/all.md",
+    "sha256": "29d37be68422aacdf91c099ebcc76b79e2d2fb1b72d5383a14ee2a9109c01730",
+    "file": "all.md.gz",
+    "utc": "2026-12-21T02:58:20.554992+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/pricing.md",
+    "sha256": "989a130e835d578177551c3cad14b97d1294fa60763c2d98fb02d67d06ddac86",
+    "file": "pricing.md.gz",
+    "utc": "2026-12-21T02:58:21.894248+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/guides/reasoning.md",
+    "sha256": "210340506cc4ea09308930057ce6f9d3230166d85ced2bcffdd5f7da84ffdd4a",
+    "file": "reasoning.md.gz",
+    "utc": "2026-12-21T02:58:23.009360+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/deprecations",
+    "sha256": "8cc80b3f1e9600747f924b374c8af38ff5c4ab49252b40b5e5b91f80b79a46b1",
+    "file": "deprecations.gz",
+    "utc": "2026-12-21T02:58:24.126904+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6-luna.md",
+    "sha256": "1122b786e88214e230ef2fa49e2e37484e207909a59d105f339b0e94f8583acd",
+    "file": "gpt-6-luna.md.gz",
+    "utc": "2026-12-21T02:58:25.305922+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md",
+    "sha256": "7f2147460d072d67859de3d57abc4c76270830ae17d619b5405645060dc9770f",
+    "file": "gpt-6.3-astra.md.gz",
+    "utc": "2026-12-21T03:00:57.247968+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol.md",
+    "sha256": "34212ee32ea9f9d907126b311a7211262c1808f5452a9d83b68ba8575944942b",
+    "file": "gpt-6.2-sol.md.gz",
+    "utc": "2026-12-21T03:00:58.637905+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6.1-terra.md",
+    "sha256": "36e0b42dcb1aef6426a443fa5d76c2a44b29e7227db000591ff8c5a3a487759a",
+    "file": "gpt-6.1-terra.md.gz",
+    "utc": "2026-12-21T03:01:00.036621+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6-cyber.md",
+    "sha256": "8e3de57980cf9c4488d5fe801b4ce39fdac567cc7927b223b715414bf874750a",
+    "file": "gpt-6-cyber.md.gz",
+    "utc": "2026-12-21T03:01:01.388891+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.6-cyber.md",
+    "sha256": "c038cf9aacc575468438ba9752cf6cdb8beb3a93034efc0f04614eb217bfd7d0",
+    "file": "gpt-5.6-cyber.md.gz",
+    "utc": "2026-12-21T03:01:02.711259+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6.2-astra.md",
+    "sha256": "1c66f9623ae016d46fe8d9a6ebf64387216f2b562567aa64753cc874bbe53ce7",
+    "file": "gpt-6.2-astra.md.gz",
+    "utc": "2026-12-21T03:01:04.021615+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6-astra.md",
+    "sha256": "c0ceac487680373bbcea091da360bf39948e480705c71dcf8d7f3c3803a20ba3",
+    "file": "gpt-6-astra.md.gz",
+    "utc": "2026-12-21T03:01:05.365152+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6.1-sol.md",
+    "sha256": "4d7ead82241856c82969ed60cb8f1b2870e4239c60fac265a9be36d4ea6fa6d0",
+    "file": "gpt-6.1-sol.md.gz",
+    "utc": "2026-12-21T03:01:06.701774+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-6-sol.md",
+    "sha256": "16f40a4dd0f096d8db7768394c8a6c2538d4a853bf9a41d76da2f2f27a558eaa",
+    "file": "gpt-6-sol.md.gz",
+    "utc": "2026-12-21T03:01:08.007206+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md",
+    "sha256": "c48f8731dfc19a76c2dae4d2eae558bec44cce29df7be82a3dc5713c2db8a21d",
+    "file": "gpt-5.6-sol.md.gz",
+    "utc": "2026-12-21T03:01:09.340295+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.6-terra.md",
+    "sha256": "ac57a3f27fedb54641463f7888887b1bc3f2b6a6e0bd6d9f68b2e083b65cc6d4",
+    "file": "gpt-5.6-terra.md.gz",
+    "utc": "2026-12-21T03:01:10.713607+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.6-luna.md",
+    "sha256": "f5dd697b1e0ff49d850e0c5220add8ac6286b84c9afd803063e75c15ead5a75b",
+    "file": "gpt-5.6-luna.md.gz",
+    "utc": "2026-12-21T03:01:12.045607+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.5.md",
+    "sha256": "72a1cc9fcb23eef2bc813f8c794067e4518b13641dbbd9062769b78fbaae9a8d",
+    "file": "gpt-5.5.md.gz",
+    "utc": "2026-12-21T03:01:13.379379+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.5-pro.md",
+    "sha256": "80e57b99b090c8df3a7aa24e8879e1a2b0550e6b7aafaf1ef9f088135c9669c4",
+    "file": "gpt-5.5-pro.md.gz",
+    "utc": "2026-12-21T03:01:14.713907+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.4.md",
+    "sha256": "b1708622439cb0360294c7bcd468ae6700ff20a94cfc0a1ec6c4867be544581a",
+    "file": "gpt-5.4.md.gz",
+    "utc": "2026-12-21T03:01:16.055097+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.4-pro.md",
+    "sha256": "2fb5231c560084895f1171687b7877cfddf70b06accd1c28bb2582208a7f927b",
+    "file": "gpt-5.4-pro.md.gz",
+    "utc": "2026-12-21T03:01:17.381694+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.4-mini.md",
+    "sha256": "22b2d2e112cbf6129efe8d26ad27dbf9f3b5c819eec4bd898e4301f2d7d5a657",
+    "file": "gpt-5.4-mini.md.gz",
+    "utc": "2026-12-21T03:01:18.720666+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.2.md",
+    "sha256": "4b53863ba3022d7ca93e2dab0b340cb520f77d577a8e7ec4dc9f9d343d780fc3",
+    "file": "gpt-5.2.md.gz",
+    "utc": "2026-12-21T03:01:20.060396+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.2-pro.md",
+    "sha256": "e606c7d0863cbfba7272d33644d9deb76703292982917e7b6b80050fe5e3167b",
+    "file": "gpt-5.2-pro.md.gz",
+    "utc": "2026-12-21T03:01:21.410701+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/chat-latest.md",
+    "sha256": "8416eb404528a114823d33c40f2f9fdce48e30ead3511064e56c0735283a2551",
+    "file": "chat-latest.md.gz",
+    "utc": "2026-12-21T03:01:22.728629+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-daybreak-red-latest.md",
+    "sha256": "41a6620d39b6d6ae69f7e3a1435ea8f0aaf0882c0b4150bc398e7049470e3334",
+    "file": "gpt-daybreak-red-latest.md.gz",
+    "utc": "2026-12-21T03:01:24.057007+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest.md",
+    "sha256": "2bba3345b95b7095d050473146022c4277a01892fc343a224d0e491e32045a66",
+    "file": "gpt-daybreak-blue-latest.md.gz",
+    "utc": "2026-12-21T03:01:25.433926+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.4-nano.md",
+    "sha256": "1fd4ca15df2b53f977e9d0d49157c0584963472b38a5925e44f41d09d194b70a",
+    "file": "gpt-5.4-nano.md.gz",
+    "utc": "2026-12-21T03:01:26.814049+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.3-codex.md",
+    "sha256": "7dd4725aec2b973995bcf9d5e31b7047ab69d060131d29404b3d8d98323fa1f6",
+    "file": "gpt-5.3-codex.md.gz",
+    "utc": "2026-12-21T03:01:28.146709+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-5.1.md",
+    "sha256": "f957717a97b60b6bf5eb78771001a3167606ca58543b8e017b2cb2c65ecc57ee",
+    "file": "gpt-5.1.md.gz",
+    "utc": "2026-12-21T03:01:29.496759+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-4.1.md",
+    "sha256": "8963e9c89bb4640581de50afed67a361306a7bd06fe043c9adf2431ebb76e45c",
+    "file": "gpt-4.1.md.gz",
+    "utc": "2026-12-21T03:01:30.860560+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-4.1-mini.md",
+    "sha256": "07d81ffb2bf56a3bc4ba6bb8c69afead0d753bda3f23d1f9e249f02c204d6c34",
+    "file": "gpt-4.1-mini.md.gz",
+    "utc": "2026-12-21T03:01:32.205406+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-4o-mini.md",
+    "sha256": "94a69a442b439d270d80320a7d5aeb9e12406f54dac2585adbe6d66392f0635a",
+    "file": "gpt-4o-mini.md.gz",
+    "utc": "2026-12-21T03:01:33.550094+00:00",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://developers.openai.com/api/docs/models/gpt-4o.md",
+    "sha256": "c4e5ebee9fbda0af1b40c6dcd0e24ca6270337f768641a0b3203b60f1ad178cd",
+    "file": "gpt-4o.md.gz",
+    "utc": "2026-12-21T03:01:34.893415+00:00",
+    "status": 200,
+    "redacted": false
+  }
+]

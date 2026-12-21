@@ -1,0 +1,34 @@
+vendor: xai
+display_name: xAI API
+enabled: false
+official_domains: [docs.grok.com]
+token_abbrev_base: null
+not_published: [max_input_tokens, max_output_tokens, knowledge_cutoff]
+pricing_scope: {tier: standard, billing_tier: paid, region: null}
+sources:
+  - id: models
+    url: https://docs.grok.com/developers/models.md
+    method: http_markdown
+    provides: [model_id, display_name, category, lifecycle, context_window, knowledge_cutoff, prices]
+    required: true
+  - id: index
+    url: https://docs.grok.com/llms.txt
+    method: http_markdown
+    provides: []
+  - id: pricing
+    url: https://docs.grok.com/developers/pricing.md
+    method: http_markdown
+    provides: [prices]
+    required: true
+  - id: reasoning
+    url: https://docs.grok.com/developers/model-capabilities/text/reasoning.md
+    method: http_markdown
+    provides: [reasoning]
+  - id: announcement
+    url: https://docs.grok.com/developers/grok-4-7.md
+    method: http_markdown
+    provides: [max_output_tokens, knowledge_cutoff]
+  - id: detail
+    url: https://docs.grok.com/developers/models/{slug}.md
+    method: http_markdown
+    provides: [display_name, aliases, context_window, max_output_tokens, knowledge_cutoff, reasoning, prices]

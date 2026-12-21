@@ -1,0 +1,18 @@
+[
+  {
+    "url": "https://docs.perplexity.ai/docs/agent-api/models.md",
+    "sha256": "1526def92a6b1976087a648fd6ff614e2f81bc93f304f6e8d39e2db7405217f3",
+    "file": "models.md.gz",
+    "utc": "2026-12-18T04:13:11.3415458Z",
+    "status": 200,
+    "redacted": false
+  },
+  {
+    "url": "https://docs.perplexity.ai/docs/getting-started/pricing.md",
+    "sha256": "0bc72660632c627694a1309a6429ef595f5ed24a6c24c02bbf440fcb9fe736b3",
+    "file": "pricing.md.gz",
+    "utc": "2026-12-18T04:13:13.0676067Z",
+    "status": 200,
+    "redacted": true
+  }
+]

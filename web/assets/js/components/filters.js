@@ -1,0 +1,40 @@
+import { esc, formatComponent, label, toThaiYmd } from "../format.js";
+
+export function renderSelect(key, title, values, { filters = {}, vendors = {} } = {}) {
+  const unique = [...new Set(values)];
+  const options = unique
+    .map((v) => {
+      const display =
+        key === "vendor"
+          ? vendors[v]?.name || v
+          : key === "run_id"
+            ? String(v).slice(0, 8)
+            : key === "component"
+              ? formatComponent(v)
+              : label(v);
+      const selected = filters[key] === v ? "selected" : "";
+      return `<option value="${esc(v)}" ${selected}>${esc(display)}</option>`;
+    })
+    .join("");
+  return `<select aria-label="${esc(title)}" data-filter="${esc(key)}"><option value="">${esc(title)}</option>${options}</select>`;
+}
+
+export function renderFilterBar(extra = "", dates = false, { filters = {}, vendors = {} } = {}) {
+  const period = dates
+    ? ["from", "to"]
+        .map(
+          (k, i) =>
+            `<label>${i ? "ถึง" : "ตั้งแต่"} <input type="date" data-filter="${k}" value="${esc(filters[k] || "")}"></label>`,
+        )
+        .join("")
+    : "";
+  return `<div class="filters">${renderSelect("vendor", "ทุกผู้ให้บริการ", Object.keys(vendors), { filters, vendors })}${extra}${period}</div>`;
+}
+
+export function matchesFilters(item, keys, dateField, filters = {}) {
+  if (!keys.every((k) => !filters[k] || filters[k] === item[k])) return false;
+  if (!dateField) return true;
+  const day = toThaiYmd(item[dateField]);
+  if (!day) return false;
+  return (!filters.from || day >= filters.from) && (!filters.to || day <= filters.to);
+}

@@ -25,11 +25,11 @@ def now():
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
-def vendors(folder=ROOT / "vendors"):
+def vendors(folder=ROOT / "vendors", *, include_disabled=False):
     result = {}
     for path in folder.glob("*.yaml"):
         config = yaml.safe_load(path.read_text("utf-8"))
-        if config["enabled"]:
+        if config["enabled"] or include_disabled:
             slug = config["vendor"]
             if not re.fullmatch(r"[a-z][a-z0-9_-]*", slug) or slug != path.stem:
                 raise ValueError("Invalid adapter name")
@@ -170,17 +170,18 @@ class Fetcher:
                 )
                 sha, text, redacted = archive(self.root, res.content)
                 if res.is_redirect and res.headers.get("location"):
-                    target = urlsplit(urljoin(url, res.headers["location"]))
-                    safe_path = (
-                        target.path
+                    try:
+                        target = urlsplit(urljoin(url, res.headers["location"]))
+                        safe = f"{target.scheme}://{target.hostname}/…"
                         if allowed(
                             target._replace(query="", fragment="").geturl(), self.config
-                        )
-                        else "/…"
-                    )
-                    info["redirect_to"] = (
-                        f"{target.scheme}://{target.hostname}" + safe_path
-                    )
+                        ):
+                            safe = f"{target.scheme}://{target.hostname}{target.path}"
+                        info["redirect_to"] = SECRET.sub(
+                            b"[REDACTED]", safe.encode()
+                        ).decode()
+                    except ValueError:
+                        info["redirect_to"] = "…"
                 info.update(
                     status=res.status_code,
                     sha=sha,
@@ -230,9 +231,14 @@ class Fetcher:
             self.check(url)
             res, text, at, sha = self.request(url, source["id"], ids)
             if res.is_redirect and res.headers.get("location"):
-                target = urljoin(url, res.headers["location"])
+                try:
+                    target = urljoin(url, res.headers["location"])
+                except ValueError:
+                    target = ""
                 if not match_url(target, source["url"]):
-                    raise Unavailable("redirect outside source")
+                    raise Unavailable(
+                        f"HTTP {res.status_code} redirect ไปยัง URL นอกขอบเขตที่อนุญาต"
+                    )
                 url = target
                 continue
             if res.status_code != 200:
@@ -268,6 +274,7 @@ class Replay:
         self.record(
             {
                 "source": source["id"],
+                "model_ids": list(ids),
                 "url": url,
                 "fetched_at": meta["utc"],
                 "status": meta["status"],

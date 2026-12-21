@@ -7,7 +7,10 @@ from html import escape, unescape
 
 from bs4 import BeautifulSoup
 
-from core.models import SHUTDOWN_FIELDS, normalize_amount, tokens
+from core.models import SHUTDOWN_FIELDS, normalize_amount, tokens, valid_cutoff_date
+
+CUSTOMTOOLS = "gemini-3.1-pro-preview-customtools"
+CUSTOMTOOLS_PARENT = "gemini-3.1-pro-preview"
 
 
 def fragment(mid, rank=0):
@@ -32,39 +35,56 @@ def table_rows(table):
 def catalog(doc):
     seen = set()
     text = doc.text.split("## Previous models")[0]
-    for cells in table_rows(text):
-        if len(cells) < 2:
+    for table in re.findall(r"<table\b.*?</table>", text, re.DOTALL | re.IGNORECASE):
+        rows = list(table_rows(table))
+        if not rows:
             continue
-        link = re.search(
-            r"\[([^\]]+)\]\((?:https://aistudio.google.com)?/docs/models/([\w.-]+)",
-            cells[0],
+        headers = [announcement_text(c).lower() for c in rows[0]]
+        model_col = next(
+            (i for i, name in enumerate(headers) if name in {"model", "model name"}), 0
         )
-        if not link or "shut down" in cells[0].lower():
-            continue
-        for mid in re.findall(r"`([a-zA-Z0-9_./-]+)`", cells[-1]):
-            if mid in seen or re.search(
-                r"(?:live|tts|transcribe|audio|embedding|decision|lyria|robotics|research|antigravity)",
-                mid,
-            ):
+        endpoint_col = next(
+            (
+                i
+                for i, name in enumerate(headers)
+                if name in {"endpoint", "endpoints", "model id", "model ids"}
+            ),
+            len(headers) - 1,
+        )
+        for cells in rows[1:]:
+            if len(cells) != len(headers) or model_col == endpoint_col:
                 continue
-            seen.add(mid)
-            kind = (
-                "image"
-                if re.search("image|banana|imagen", mid)
-                else "video"
-                if re.search("genie|omni|veo", mid)
-                else "text"
+            label = cells[model_col]
+            link = re.search(
+                r"\[([^\]]+)\]\((?:https://aistudio.google.com)?/docs/models/([\w.-]+)",
+                label,
             )
-            row = fragment(mid)
-            row["catalog"] = True
-            row["proof"]["model_id"] = doc.evidence(mid, "Endpoint")
-            evidence = doc.evidence(cells[0], "Model")
-            put(row, "display_name", link[1], evidence)
-            put(row, "category", kind, evidence)
-            if "preview" in mid:
-                put(row, "lifecycle", "preview", row["proof"]["model_id"])
-            row["links"].append(("detail", link[2]))
-            yield row
+            if not link or "shut down" in label.lower():
+                continue
+            for mid in re.findall(MODEL_CODE, cells[endpoint_col]):
+                if mid in seen or re.search(
+                    r"(?:live|tts|transcribe|audio|embedding|decision|lyria|robotics|research|antigravity)",
+                    mid,
+                ):
+                    continue
+                seen.add(mid)
+                kind = (
+                    "image"
+                    if re.search("image|banana|imagen", mid)
+                    else "video"
+                    if re.search("genie|omni|veo", mid)
+                    else "text"
+                )
+                row = fragment(mid)
+                row["catalog"] = True
+                row["proof"]["model_id"] = doc.evidence(mid, "Endpoint")
+                evidence = doc.evidence(label, "Model")
+                put(row, "display_name", link[1], evidence)
+                put(row, "category", kind, evidence)
+                if "preview" in mid:
+                    put(row, "lifecycle", "preview", row["proof"]["model_id"])
+                row["links"].append(("detail", link[2]))
+                yield row
     # Retain legacy IDs which the official catalog explicitly routes to a replacement.
     for match in re.finditer(
         r"`(gemini-[\w.-]+)`[^.]{0,40}is[\s>]+\[deprecated\][\s\S]{0,200}?automatically[\s>]+route to[\s\S]{0,40}?\[`(gemini-[\w.-]+)`\]",
@@ -119,26 +139,66 @@ def thinking(doc):
 
 
 def model_key(name):
-    return re.sub(r"[^a-z0-9]", "", name.lower().removesuffix("-preview"))
+    name = re.sub(r"[- ]preview$", "", name.strip().lower())
+    return model_label(name)
+
+
+def model_label(name):
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def cutoff_review(row, doc, status, reason, excerpt, locator, **metadata):
+    row.setdefault("reviews", {})["knowledge_cutoff"] = {
+        "status": status,
+        "reason": reason,
+        "evidence": doc.evidence(excerpt, locator),
+        **metadata,
+    }
 
 
 def cutoff(doc, row, raw, table=False):
     mid = row["model_id"]
+    locator = "Knowledge cutoff / " + mid
+    title = None
     if not table:
         title = re.search(r"<title[^>]*>([^<]+)", raw, re.IGNORECASE)
-        if not title or model_key(re.split(r"\s+[-–—]\s+", title[1])[0]) != model_key(
-            mid
-        ):
-            row["cutoff_reason"] = "ชื่อบน model card ไม่ตรงกับรุ่น"
+        name = re.split(r"\s+[-–—]\s+", title[1])[0] if title else ""
+        linked_variant = mid == CUSTOMTOOLS and model_key(name) == model_key(
+            CUSTOMTOOLS_PARENT
+        )
+        if not linked_variant and model_key(name) != model_key(mid):
+            if title:
+                cutoff_review(
+                    row,
+                    doc,
+                    "unconfirmed",
+                    "ชื่อบน model card ไม่ตรงกับรุ่น",
+                    title[0],
+                    "Model card title / " + mid,
+                )
             return
+        ambiguous = sum(model_key(i) == model_key(mid) for i in doc.model_ids) > 1
         raw = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", raw)
     prefix = r"(?i)(?:knowledge cut[- ]?off|training data cutoff)(?: date)?(?: for (?P<model>[\w .-]+?))?\s*(?:is|was|:)\s*"
     pattern = (
         r"(?P<date>[A-Za-z]+\s+(?:\d{1,2},\s*)?\d{4}|\d{4}(?:-\d\d){0,2})(?![\w-])"
     )
-    for match in re.finditer((r"^\s*" if table else prefix) + pattern, raw):
-        if not table and match["model"] and model_key(match["model"]) != model_key(mid):
-            continue
+    matches = list(re.finditer((r"^\s*" if table else prefix) + pattern, raw))
+    invalid = None
+    for match in matches:
+        if not table:
+            name = match["model"]
+            if name:
+                if (
+                    name.lower().startswith("gemini-")
+                    and name != mid
+                    or ambiguous
+                    and model_label(name) != model_label(mid)
+                    or model_key(name) != model_key(mid)
+                ):
+                    continue
+            elif linked_variant or ambiguous:
+                continue
         original = match["date"]
         for fmt, output, precision in (
             ("%B %d, %Y", "%Y-%m-%d", "day"),
@@ -152,53 +212,99 @@ def cutoff(doc, row, raw, table=False):
             except ValueError:
                 continue
             iso = parsed.strftime(output)
-            if "2020" <= iso <= doc.at[:10]:
-                value = {
-                    "value": iso,
-                    "precision": precision,
-                    "kind": "training",
-                    "raw": original,
-                }
-                evidence = doc.evidence(match[0], "Knowledge cutoff / " + mid)
+            value = {
+                "value": iso,
+                "precision": precision,
+                "kind": "training",
+                "raw": original,
+            }
+            if valid_cutoff_date(value, doc.at[:10]):
+                evidence = doc.evidence(match[0], locator)
                 row.setdefault("cutoff_candidates", []).append((value, evidence))
                 put(row, "knowledge_cutoff", {"values": [value]}, evidence)
                 break
-            row["cutoff_error"] = "V-08 วันที่ cutoff ไม่ถูกต้อง"
+            invalid = match[0]
             break
         else:
-            row["cutoff_error"] = "V-08 วันที่ cutoff ไม่ถูกต้อง"
+            invalid = match[0]
+    if invalid:
+        cutoff_review(
+            row,
+            doc,
+            "invalid",
+            "วันที่ไม่ผ่าน V-08",
+            invalid,
+            locator,
+            issue="V-08 วันที่ cutoff ไม่ถูกต้อง",
+        )
+        return
     if row.get("cutoff_candidates"):
+        last = row["proof"]["knowledge_cutoff"]
+        cutoff_review(
+            row, doc, "checked", "พบวันที่ที่ประกาศสำหรับรุ่นนี้", last["excerpt"], locator
+        )
         return
     reviewed = {
         "gemini-3.1-flash-lite": "Gemini 3.1 Flash-Lite",
         "gemini-3.1-pro-preview": "Gemini 3.1 Pro",
     }
+    reviewed_name = reviewed.get(CUSTOMTOOLS_PARENT if mid == CUSTOMTOOLS else mid)
     if (
-        not table
-        and mid in reviewed
+        reviewed_name
+        and not table
         and "Training Dataset" in raw
-        and reviewed[mid] + " is based on Gemini 3 Pro" in raw
+        and (
+            claim := re.search(
+                re.escape(reviewed_name) + r" is based on Gemini 3 Pro", raw
+            )
+        )
         and "Training Data Processing" in raw
         and not re.search(r"cut[- ]?off", raw, re.IGNORECASE)
     ):
-        row["reviewed_card"] = True
+        cutoff_review(
+            row,
+            doc,
+            "not_published",
+            "ตรวจหน้าโมเดลและ Training Dataset แล้ว พบการอ้างถึง Gemini 3 Pro โดยไม่มีวันที่สำหรับ ID นี้",
+            claim[0],
+            "Training Dataset / " + mid,
+            requires=["detail"],
+        )
     else:
-        row["cutoff_reason"] = "ไม่พบวันที่ที่ยืนยันได้สำหรับรุ่นนี้"
+        excerpt = raw.strip() if table else title[0]
+        if excerpt:
+            cutoff_review(
+                row, doc, "unconfirmed", "ไม่พบวันที่ที่ยืนยันได้สำหรับรุ่นนี้", excerpt, locator
+            )
 
 
-def detail(doc):
-    for mid in doc.model_ids:
+def detail(doc, model_ids=None, discover_versions=True):
+    ids = doc.model_ids if model_ids is None else model_ids
+    tables = re.findall(r"<table\b.*?</table>", doc.text, re.DOTALL | re.IGNORECASE)
+    discovered = set(doc.model_ids)
+    for mid in ids:
         row = fragment(mid, 2)
-        tables = re.findall(r"<table\b.*?</table>", doc.text, re.DOTALL)
+        matched = False
         for table in tables:
             fields = {
-                re.sub(r"\s+", " ", cells[0]).lower(): cells[1]
+                re.sub(
+                    r"\s+", " ", announcement_text(cells[0]).strip("*")
+                ).lower(): cells[1]
                 for cells in table_rows(table)
                 if len(cells) == 2
             }
-            code = fields.get("model code", "")
-            if not code or mid not in re.findall(r"`([\w.-]+)`", code):
+            code = next(
+                (
+                    v
+                    for k, v in fields.items()
+                    if k in ("model code", "model id", "model ids")
+                ),
+                "",
+            )
+            scoped_ids = re.findall(MODEL_CODE, code)
+            if mid not in scoped_ids:
                 continue
+            matched = True
             limits = next((v for k, v in fields.items() if "token limits" in k), "")
             for key, pattern in (
                 ("context_window", r"Context window"),
@@ -213,7 +319,7 @@ def detail(doc):
                 if not match:
                     continue
                 value = tokens(match[1])
-                evidence = doc.evidence(match[0], "Token limits / " + key)
+                evidence = doc.evidence(match[0], f"Token limits / {mid} / {key}")
                 if key == "max_output_tokens":
                     long = re.search(
                         r"up to ([\d,]+).*?long decode", limits, re.IGNORECASE
@@ -238,11 +344,20 @@ def detail(doc):
                 and "max_input_tokens" not in row["values"]
             ):
                 row["unpublished"] = ["max_input_tokens"]
-            row["reviewed_detail"] = bool(
+            if (
                 limits
                 and "versions" in fields
                 and not re.search(r"cut[- ]?off", table, re.IGNORECASE)
-            )
+                and "knowledge_cutoff" not in row.get("reviews", {})
+            ):
+                cutoff_review(
+                    row,
+                    doc,
+                    "checked",
+                    "ตารางของ ID นี้ไม่มีแถว Knowledge cutoff",
+                    code,
+                    "Model code / " + mid,
+                )
             if (
                 "max_input_tokens" in row["values"]
                 and "max_output_tokens" in row["values"]
@@ -251,7 +366,7 @@ def detail(doc):
             ):
                 row.setdefault("unpublished", []).append("context_window")
             for key, val in fields.items():
-                if "cutoff" in key or "cut-off" in key:
+                if re.search(r"cut[- ]?off", key):
                     cutoff(doc, row, val, table=True)
                 if "model card" in key and not re.search(
                     r"image|banana|genie|omni|veo", mid
@@ -259,16 +374,22 @@ def detail(doc):
                     card = re.search(
                         r"https://deepmind\.google/models/model-cards/([\w.-]+)/", val
                     )
-                    if card:
+                    if card and ("card", card[1]) not in row["links"]:
                         row["links"].append(("card", card[1]))
                 if "versions" in key:
-                    for version in re.finditer(r"Preview:\s*\[`([\w.-]+)`\]", val):
+                    for version in (
+                        re.finditer(r"Preview:\s*\[`([\w.-]+)`\]", val)
+                        if discover_versions
+                        else ()
+                    ):
                         code = version[1]
                         heading = re.search(
-                            r"(?m)^### " + re.escape(code) + r"\s", doc.text
+                            r"(?m)^### " + re.escape(code) + r"(?=[ \t\r\n]|$)[^\r\n]*",
+                            doc.text,
                         )
-                        if code in doc.model_ids or not heading:
+                        if code in discovered or not heading:
                             continue
+                        discovered.add(code)
                         extra = fragment(code)
                         extra["catalog"] = True
                         proof = doc.evidence(version[0], "Versions / Preview")
@@ -281,22 +402,52 @@ def detail(doc):
                         )
                         put(extra, "lifecycle", "preview", proof)
                         put(extra, "category", "text", proof)
-                        if code.endswith("-customtools"):
-                            extra["scope_parent"] = mid
-                            extra["reviewed_detail"] = row[
-                                "reviewed_detail"
-                            ] and not re.search(r"cut[- ]?off", doc.text, re.IGNORECASE)
+                        specific = next(detail(doc, (code,), discover_versions=False))
+                        specific.pop("problem", None)
+                        if code == CUSTOMTOOLS and mid == CUSTOMTOOLS_PARENT:
+                            if "knowledge_cutoff" not in specific.get("reviews", {}):
+                                section = re.split(
+                                    r"(?m)^#{2,3} ", doc.text[heading.end() :], 1
+                                )[0]
+                                if not re.search(
+                                    r"cut[- ]?off", section, re.IGNORECASE
+                                ):
+                                    cutoff_review(
+                                        specific,
+                                        doc,
+                                        "checked",
+                                        "หัวข้อของ customtools ไม่ระบุ Knowledge cutoff",
+                                        heading[0],
+                                        "Versions / " + code,
+                                    )
+                            if not specific["links"]:
+                                card_value = fields.get("model card", "")
+                                card_link = re.search(
+                                    r"https://deepmind\.google/models/model-cards/([\w.-]+)/",
+                                    card_value,
+                                )
+                                if card_link:
+                                    specific["links"].append(("card", card_link[1]))
                         yield extra
+                        yield specific
                     aliases = [
-                        a for a in re.findall(r"`([\w.-]+-latest)`", val) if a != mid
+                        alias
+                        for alias in re.findall(r"`([\w.-]+-latest)`", val)
+                        if alias != mid
+                        and (len(scoped_ids) == 1 or alias == mid + "-latest")
                     ]
                     if aliases:
                         put(row, "aliases", aliases, doc.evidence(val, "Versions"))
                     if re.search(r"(?i)Stable:\s*`" + re.escape(mid) + r"`", val):
                         put(row, "lifecycle", "ga", doc.evidence(val, "Versions"))
-        if not row["values"] and not row["links"]:
+        if not matched:
             row["problem"] = "ไม่พบตาราง Model code ตรงกับ ID"
-        if len(doc.model_ids) == 1 and "## Pricing" in doc.text:
+        if (
+            matched
+            and mid in doc.model_ids
+            and len(doc.model_ids) == 1
+            and "## Pricing" in doc.text
+        ):
             row["prices"] = list(
                 prices(doc, doc.text.split("## Pricing", 1)[1], "pricing", 1)
             )
@@ -652,14 +803,34 @@ def prices(doc, block, anchor, rank):
             tier = chunk[1].lower()
             continue
         rows = list(table_rows(chunk[0]))
-        if not rows or not any("USD" in c for c in rows[0]):
+        if not rows:
+            continue
+        headers = [announcement_text(value).lower() for value in rows[0]]
+        paid = next(
+            (
+                i
+                for i, header in enumerate(headers)
+                if "usd" in header and "free" not in header
+            ),
+            None,
+        )
+        free = next((i for i, header in enumerate(headers) if "free" in header), None)
+        label_col = next(
+            (
+                i
+                for i, header in enumerate(headers)
+                if header in {"feature", "item", "price component"}
+            ),
+            0,
+        )
+        if paid is None or paid == label_col:
             continue
         for cells in rows[1:]:
-            if len(cells) < 2:
+            if len(cells) != len(headers):
                 continue
-            label = cells[0]
+            label = cells[label_col]
             low = label.lower()
-            raw = cells[-1]
+            raw = cells[paid]
             for money in re.finditer(r"\$([\d,]+(?:\.\d+)?)", raw):
                 part = raw[money.end() :].split("$", 1)[0]
                 line = part.splitlines()[0] if part else ""
@@ -733,7 +904,7 @@ def prices(doc, block, anchor, rank):
                     "raw_label": label,
                     "raw_value": raw,
                     "raw_unit": unit,
-                    "free_tier": cells[1] if len(cells) > 2 else None,
+                    "free_tier": cells[free] if free is not None else None,
                     "service_tier": tier,
                     "region": None,
                     "condition": cond,

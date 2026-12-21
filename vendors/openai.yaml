@@ -1,0 +1,30 @@
+vendor: openai
+display_name: OpenAI
+enabled: true
+official_domains: [developers.openai.com]
+token_abbrev_base: null
+not_published: []
+pricing_scope: {tier: standard, billing_tier: paid, region: null}
+sources:
+  - id: models
+    url: https://developers.openai.com/api/docs/models/all.md
+    method: http_markdown
+    provides: [model_id, display_name, category, lifecycle]
+    required: true
+  - id: pricing
+    url: https://developers.openai.com/api/docs/pricing.md
+    method: http_markdown
+    provides: [prices]
+    required: true
+  - id: reasoning
+    url: https://developers.openai.com/api/docs/guides/reasoning.md
+    method: http_markdown
+    provides: [reasoning]
+  - id: deprecations
+    url: https://developers.openai.com/api/docs/deprecations
+    method: http_html
+    provides: [lifecycle, confirmed_shutdown_date, replacement_models]
+  - id: detail
+    url: https://developers.openai.com/api/docs/models/{slug}.md
+    method: http_markdown
+    provides: [context_window, max_input_tokens, max_output_tokens, knowledge_cutoff, reasoning]

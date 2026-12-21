@@ -4,20 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Model Ledger · ทะเบียนโมเดล</title>
+<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="stylesheet" href="/assets/style.css">
-<script defer src="/assets/app.js"></script>
+<script type="module" src="/assets/main.js"></script>
 </head>
 <body>
-<aside>
+<a class="skip-link" href="#main-content">ข้ามไปยังเนื้อหาหลัก</a>
+<aside class="sidebar" aria-label="แถบนำทางหลัก">
 <a href="#home" class="brand"><svg viewBox="0 0 40 40" width="37" height="37" aria-hidden="true"><rect x="1" y="1" width="38" height="38" rx="11" fill="#126257"/><path d="m9 15 11-6 11 6-11 6z" fill="#c3f291"/><path d="m9 20 11 6 11-6m-22 6 11 6 11-6" fill="none" stroke="#fff" stroke-width="2.1" stroke-linejoin="round"/></svg>Model Ledger</a>
 <div class="section">พื้นที่ทำงาน</div>
-<nav id="nav"></nav>
-<footer><div><i></i> {% if demo %}ข้อมูลทดสอบ Phase 0{% else %}ทำงานบนเครื่องนี้{% endif %}</div><small>{% if demo %}ไม่มีการดึงข้อมูลจากเว็บ{% else %}รอบอัตโนมัติ {{ clock }} น. (ไทย){% endif %}</small></footer>
+<nav id="nav" class="nav" aria-label="หน้าหลัก"></nav>
+<footer class="sidebar-footer"><div><span class="status-dot" aria-hidden="true"></span> {% if demo %}ข้อมูลทดสอบ Phase 0{% else %}ทำงานบนเครื่องนี้{% endif %}</div><small>{% if demo %}ไม่มีการดึงข้อมูลจากเว็บ{% else %}รอบอัตโนมัติ {{ clock }} น. (ไทย){% endif %}</small></footer>
 </aside>
-<main>
-<header><div><span id="eyebrow">ทะเบียนโมเดล</span><h1 id="title">ภาพรวม</h1></div>
-<div class="actions"><span id="freshness"></span><button class="primary" id="refresh">ดึงข้อมูล</button></div></header>
-<div id="alert" role="status"></div><div id="view">กำลังอ่านข้อมูล…</div>
+<main id="main-content" class="workspace">
+<header class="workspace-header"><div><span id="eyebrow">ทะเบียนโมเดล</span><h1 id="title">ภาพรวม</h1></div>
+<div class="actions"><span id="freshness"></span><button type="button" class="primary" id="refresh">ดึงข้อมูล</button></div></header>
+<div id="alert" role="status" aria-live="polite"></div><div id="view">กำลังอ่านข้อมูล…</div>
 </main>
 <div id="tooltip" role="tooltip" hidden></div>
 </body>
