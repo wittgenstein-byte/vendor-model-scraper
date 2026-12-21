@@ -1,4 +1,4 @@
-import { cell } from "../components/cells.js";
+import { cell, fieldCell, showCell } from "../components/cells.js";
 import { matchesFilters, renderSelect, vendorStatus } from "../components/filters.js";
 import { priceWindow } from "../store.js";
 import { DAY_MS, PAGE_SIZE } from "../constants.js";
@@ -127,7 +127,7 @@ export function renderOverviewResults(state, ctx) {
     const domains = ctx.domainsOf(model.vendor);
     const name = renderEvidenceLink(model.display_name || model.model_id,
       model.display_name ? model.provenance?.display_name : model.provenance?.model_id, domains);
-    const lifecycle = renderEvidenceLink(label(model.lifecycle || "unknown"), model.provenance?.lifecycle, domains);
+    const lifecycle = showCell(fieldCell(model, "lifecycle", domains), domains);
     const id = renderEvidenceLink(model.model_id, model.provenance?.model_id, domains);
     return `<tr role="row">
       <td role="cell"><strong>${name}</strong>

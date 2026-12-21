@@ -217,3 +217,7 @@ header {
     display: none;
   }
 }
+
+:root:not([data-custom-accent]) .brand img {
+  filter: grayscale(1);
+}

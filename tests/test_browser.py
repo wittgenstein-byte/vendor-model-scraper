@@ -88,7 +88,18 @@ def test_local_ui(tmp_path):
             page.wait_for_selector("html[data-theme='light'] table")
             switch_theme.click()
             color = theme.get_by_label("สีเน้น")
+            badge = page.locator(".overview-table .tag").first
+            badge_dot = "(el) => getComputedStyle(el, '::before').backgroundColor"
+            status_color = badge.evaluate(badge_dot)
+            surface_color = "(el) => getComputedStyle(el).backgroundColor"
+            surface = page.locator(".overview-table")
+            before = page.locator("body").evaluate(surface_color)
+            before_panel = surface.locator("tbody td").first.evaluate(surface_color)
             color.fill("#e6abf1")
+            assert page.locator("body").evaluate(surface_color) != before
+            assert surface.locator("tbody td").first.evaluate(surface_color) != before_panel
+            assert badge.evaluate(badge_dot) == status_color
+            assert badge.evaluate("(el) => getComputedStyle(el, '::before').width") == "7px"
             refresh = page.locator("#refresh")
             assert refresh.evaluate("(el) => getComputedStyle(el).backgroundColor") == (
                 "rgb(230, 171, 241)"
@@ -103,7 +114,7 @@ def test_local_ui(tmp_path):
                 "rgb(255, 255, 255)"
             )
             theme.get_by_role("button", name="คืนสีเริ่มต้น").click()
-            assert color.input_value() == "#116356"
+            assert color.input_value() == "#242424"
             assert page.locator("html[data-custom-accent]").count() == 0
             switch_theme.click()
             for tab in ["home", "events", "changes", "runs", "models"]:
@@ -444,6 +455,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert page.locator(".overview-table tbody tr").count() == 2
             assert "วันนี้" in page.locator(".overview-table tbody tr").first.inner_text()
             google_row = page.locator(".overview-table tbody tr").first
+            assert google_row.locator(".tag.deprecated").is_visible()
             assert google_row.locator('a[href$="google%2Fsuccessor"]').count() == 1
             soon.click()
             watch.click()

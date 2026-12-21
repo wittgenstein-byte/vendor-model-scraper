@@ -128,6 +128,13 @@ export function cutoffCell(value, evidence, allowedDomains, reason, previous) {
 export function fieldCell(model, key, allowedDomains) {
   const v = model?.[key];
   const e = model?.provenance?.[key];
+  if (key === "lifecycle") {
+    const status = v || "unknown";
+    const display = label(status);
+    return cell(v, e, display, () =>
+      `<span class="tag ${esc(status)}">${renderEvidenceLink(display, e, allowedDomains)}</span>`,
+    );
+  }
   if (key === "knowledge_cutoff") {
     const proofs = model?.provenance?.cutoff_by_kind;
     const evidence = proofs

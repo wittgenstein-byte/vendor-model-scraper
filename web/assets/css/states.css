@@ -72,6 +72,11 @@
   background-color: currentColor;
 }
 
+.tag .ref {
+  color: inherit;
+  border-color: currentColor;
+}
+
 .tag.preview,
 .tag.running {
   background: var(--info-bg);
@@ -91,7 +96,7 @@
 .tag.unknown,
 .tag.not_applicable,
 .tag.not_published {
-  background: var(--surface-subtle);
+  background: var(--base-surface-subtle);
   color: var(--muted);
 }
 
