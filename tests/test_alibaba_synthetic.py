@@ -282,6 +282,29 @@ def test_alibaba_promotion_requires_explicit_base_and_preserves_dates():
     assert (cap["effective_from"], cap["effective_to"]) == ("2026-12-22", "2026-12-25")
 
 
+def test_alibaba_cache_rejects_wrong_ttl_partial_match_and_conflicting_rates():
+    candidates = list(pricing(doc("pricing", HTML)))
+    for declaration in (
+        "Write 1h 125%; Write 5m 200%",
+        "Write 5m 1125%",
+        "Write 5m 125%; Write 5m 150%",
+        "Hit 125%",
+    ):
+        result = cached_rate(
+            doc("cache", declaration),
+            mid=MID,
+            raw="125%",
+            component="cache_write",
+            ttl="5m",
+            region=REGION,
+            tier="standard",
+            condition={"prompt_tokens": "(256000,1000000]"},
+            candidates=candidates,
+        )
+        assert result["status"] == "parse_failed"
+        assert "amount_usd" not in result
+
+
 def test_alibaba_cache_exact_basis_and_evidence_retention(tmp_path):
     base_doc = doc("pricing-old", HTML, tmp_path)
     new_doc = doc("pricing-new", HTML.replace("USD 2</td>", "USD 3.00</td>"), tmp_path)
@@ -314,6 +337,11 @@ def test_alibaba_cache_exact_basis_and_evidence_retention(tmp_path):
         Decimal("0.20"),
     ]
     assert [p["raw_value"] for p in derived] == ["125%", "200%", "10%"]
+    assert [p["evidence"]["excerpt"] for p in derived] == [
+        "Write 5m 125%",
+        "Write 1h 200%",
+        "Hit 10%",
+    ]
     assert {p["basis_evidence"]["raw_sha256"] for p in derived} == {base_doc.sha}
     assert [p["condition"].get("cache_ttl") for p in derived] == ["5m", "1h", None]
     bad = [

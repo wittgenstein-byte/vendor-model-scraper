@@ -29,9 +29,12 @@ def table_rows(document, *, carry=()):
             headers = ()
             previous = {}
             continue
-        cols = tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+        content = line.strip().removeprefix("|").removesuffix("|")
+        cols = tuple(cell.strip() for cell in content.split("|"))
         if index + 1 < len(lines) and re.fullmatch(r"[|: \t-]+", lines[index + 1]):
             headers = tuple(text(cell).lower() for cell in cols)
+            if not all(headers) or len(set(headers)) != len(headers):
+                headers = ()
             previous = {}
         elif re.fullmatch(r"[|: \t-]+", line):
             continue

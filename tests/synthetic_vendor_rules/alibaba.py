@@ -121,6 +121,8 @@ def expanded_rows(table):
         cells = BeautifulSoup(line, "html.parser").find_all(["td", "th"])
         if cells and all(cell.name == "th" for cell in cells):
             headers = tuple(cell.get_text(strip=True).lower() for cell in cells)
+            if not all(headers) or len(set(headers)) != len(headers):
+                headers = ()
             pending = {}
             continue
         values = []
@@ -234,14 +236,12 @@ def rates(cells, line, doc):
 
 def cached_rate(doc, *, mid, raw, component, ttl, region, tier, condition, candidates):
     match = re.fullmatch(r"(\d+(?:\.\d+)?)%", raw)
-    if (
-        not match
-        or raw not in doc.text
-        or component not in {"cache_write", "cache_read"}
-    ):
+    if not match or component not in {"cache_write", "cache_read"}:
         raise ValueError("Cache update requires a positive percentage declaration")
     if component == "cache_write" and ttl not in {"5m", "1h"}:
         raise ValueError("Cache write requires a supported TTL")
+    if component == "cache_read" and ttl is not None:
+        raise ValueError("Cache hit has no write TTL")
     if Decimal(match[1]) <= 0:
         raise ValueError("Cache update requires a positive percentage declaration")
     inputs = [
@@ -263,8 +263,15 @@ def cached_rate(doc, *, mid, raw, component, ttl, region, tier, condition, candi
         **condition,
         **({"cache_ttl": ttl} if component == "cache_write" else {}),
     }
-    proof = doc.evidence(raw, f"{mid} / cache percentage")
-    if len(inputs) != 1:
+    label = f"Write {ttl}" if component == "cache_write" else "Hit"
+    declarations = [
+        item.strip()
+        for item in re.split(r"[;\n]", doc.text)
+        if item.strip().startswith(label + " ")
+    ]
+    expected = f"{label} {raw}"
+    locator = f"{mid} / {label}"
+    if declarations != [expected] or len(inputs) != 1:
         return {
             "status": "parse_failed",
             "component": component,
@@ -273,16 +280,20 @@ def cached_rate(doc, *, mid, raw, component, ttl, region, tier, condition, candi
             "service_tier": tier,
             "region": region,
             "raw_value": raw,
-            "evidence": proof,
-            "error": "Missing or ambiguous input basis",
+            "evidence": doc.evidence(doc.text, locator),
+            "error": (
+                "Missing or ambiguous cache percentage"
+                if declarations != [expected]
+                else "Missing or ambiguous input basis"
+            ),
         }
     base = inputs[0]
     amount = Decimal(base["amount_usd"]) * Decimal(match[1]) / Decimal(100)
     return {
         **price(
             doc,
-            raw=raw,
-            locator=proof["locator"],
+            raw=expected,
+            locator=locator,
             component=component,
             amount=amount,
             unit="per_1m_tokens",
@@ -290,5 +301,6 @@ def cached_rate(doc, *, mid, raw, component, ttl, region, tier, condition, candi
             tier=tier,
             condition=cache_condition,
         ),
+        "raw_value": raw,
         "basis_evidence": base["evidence"],
     }
