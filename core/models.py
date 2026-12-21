@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
 
-from .sources import read_raw, trusted
+from .evidence import evidence_error
 
 FIELDS = (
     "context_window",
@@ -356,37 +356,15 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
         issues = []
 
         def verified(e, issues=issues):
-            if not e or not all(
-                e.get(k)
-                for k in (
-                    "raw_sha256",
-                    "excerpt",
-                    "locator",
-                    "source_url",
-                    "method",
-                    "fetched_at",
+            error = evidence_error(e, config, root, documents, cache)
+            if error:
+                issues.append(
+                    {
+                        "missing_evidence": "V-14 หลักฐานไม่ครบ",
+                        "invalid_url": "V-15 URL นอกโดเมน",
+                    }.get(error, "V-14 หลักฐานไม่ตรงต้นฉบับ")
                 )
-            ):
-                issues.append("V-14 หลักฐานไม่ครบ")
-                return False
-            if not trusted(e["source_url"], config):
-                issues.append("V-15 URL นอกโดเมน")
-                return False
-            sha = e["raw_sha256"]
-            if sha not in cache:
-                try:
-                    cache[sha] = read_raw(root, sha)
-                except (OSError, ValueError, EOFError):
-                    cache[sha] = ""
-            signature = (sha, e["source_url"], e["fetched_at"], e["method"])
-            if (
-                signature not in documents
-                or len(e["excerpt"]) > 300
-                or e["excerpt"] not in cache[sha]
-            ):
-                issues.append("V-14 หลักฐานไม่ตรงต้นฉบับ")
-                return False
-            return True
+            return error is None
 
         m = {
             "vendor": config["vendor"],
@@ -481,6 +459,11 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
         if "by_mode" in out:
             m["max_output_tokens_by_mode"] = out["by_mode"]
         for r in rows:
+            if "reasoning_default" in r and m["reasoning"]["status"] == "ok":
+                default, proof = r["reasoning_default"]
+                if verified(proof) and default in m["reasoning"].get("levels", []):
+                    m["reasoning"]["default"] = default
+                    m["provenance"]["reasoning.default"] = proof
             for name, info in r.get("modes", {}).items():
                 if out["status"] == "ok" and verified(info["evidence"]):
                     out.setdefault("by_mode", {})[name] = info["value"]

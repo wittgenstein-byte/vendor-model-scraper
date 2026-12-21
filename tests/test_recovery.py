@@ -86,7 +86,7 @@ def offline_google(tmp_path, monkeypatch):
             client = httpx.Client(transport=httpx.MockTransport(respond))
             return Fetcher(config, root, record, client, lambda _: None)
 
-        result = run(tmp_path, factory=factory)["google"]
+        result = run(tmp_path, selected="google", factory=factory)["google"]
         assert result["status"] == "success"
         assert requests.count(CARD) == 1
         assert requests.index("https://deepmind.google/robots.txt") < requests.index(

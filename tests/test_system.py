@@ -28,7 +28,7 @@ from web.app import create_app
 
 
 def test_scope():
-    assert list(vendors()) == ["google"]
+    assert set(vendors()) == {"google", "openai"}
     for p in (ROOT / "tests/fixtures/google").glob("*.body"):
         assert not SECRET.search(p.read_bytes())
     assert robots_allow(
@@ -343,7 +343,7 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
         adapters, "__path__", [str(sandbox / "adapters"), *adapters.__path__]
     )
     cfgs = vendors(sandbox / "vendors") | vendors()
-    assert set(cfgs) == {"example-ai", "google"}
+    assert set(cfgs) == {"example-ai", "google", "openai"}
 
     def factory(config, root, record):
         folder = sandbox / "tests/fixtures" / config["vendor"]

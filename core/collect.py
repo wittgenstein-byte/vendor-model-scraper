@@ -65,4 +65,6 @@ def collect(config, fetcher, root, day, report):
                     queue.setdefault((target, link), []).append(row["model_id"])
     if required_failure:
         return "source_unavailable", []
+    if hasattr(adapter, "combine"):
+        adapter.combine(fragments)
     return "success", merge(config, fragments, failed, root, documents, day, failures)

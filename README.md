@@ -1,6 +1,6 @@
 # Vendor Model Scraper
 
-ระบบตรวจสเปกโมเดลและราคา **Google Gemini API** จากเอกสารสาธารณะของ Google AI Studio และ Google DeepMind ใช้งานบนเครื่อง local เก็บประวัติราคาด้วย SQLite และแสดงหลักฐานจากเอกสารต้นฉบับผ่าน Dashboard ภาษาไทย
+ระบบตรวจสเปกโมเดลและราคา **Google Gemini API และ OpenAI** จากเอกสารสาธารณะ เก็บประวัติราคาด้วย SQLite บนเครื่องและแสดงหลักฐานจากเอกสารต้นฉบับผ่าน Dashboard ภาษาไทย
 
 ## ติดตั้งและเปิดใช้งาน
 
@@ -11,7 +11,7 @@
 ./scripts/Start-Dashboard.ps1
 ```
 
-เปิด [Dashboard](http://127.0.0.1:8765/) ได้จากเครื่องเดียวกัน ปิดด้วย Ctrl+C ในหน้าต่างที่ใช้รัน ปุ่ม **ดึงข้อมูลทั้งหมด** จะอ่านเฉพาะ vendor ที่เปิดใช้งาน รอบแรกมีเพียง Google ถ้าเปิดหลังเวลาที่กำหนด ระบบจะตรวจว่าต้องรันชดเชยหรือไม่ทันที การสั่งเองไม่ตัดสิทธิ์รอบอัตโนมัติ
+เปิด [Dashboard](http://127.0.0.1:8765/) ได้จากเครื่องเดียวกัน ปิดด้วย Ctrl+C ในหน้าต่างที่ใช้รัน ปุ่ม **ดึงข้อมูลทั้งหมด** และรอบรายวันอ่านทุก vendor ที่เปิดใช้งานใน `vendors/*.yaml` หากเปลี่ยน config ให้เปิด Dashboard ใหม่ ถ้าเปิดหลังเวลาที่กำหนด ระบบจะตรวจว่าต้องรันชดเชยหรือไม่ทันที การสั่งเองไม่ตัดสิทธิ์รอบอัตโนมัติ
 
 - **ภาพรวม** แสดงเวลาสำเร็จล่าสุดและรุ่นที่ควรตรวจสอบ เมื่อแหล่งหลักล้มเหลวระบบยังคงแสดงข้อมูลรอบสำเร็จล่าสุด
 - **ตารางโมเดล** ค้นหา กรอง เรียง เลือกคอลัมน์ และกดแถวเพื่อดูรายละเอียด ราคาหลักใช้ Standard Paid ต่อ 1 ล้าน token ดูราคาทุกหน่วยและทุกเงื่อนไขในหน้ารายละเอียด
@@ -25,6 +25,7 @@
 ```powershell
 # รันครั้งเดียวโดยไม่เปิดเว็บ
 ./.venv/Scripts/python.exe -m core run --vendor google
+./.venv/Scripts/python.exe -m core run --vendor openai
 
 # ทดลองด้วยไฟล์ Phase 0 โดยไม่ต่อเครือข่าย ใช้ฐานแยกใน data/demo
 ./scripts/Start-Dashboard.ps1 -Demo -Port 8766
@@ -78,6 +79,36 @@
 - CSV รายละเอียดคงคอลัมน์ `knowledge_cutoff` และแยกสถานะ ความละเอียด ชนิด และเหตุผล ข้อจำกัด input/output แสดงแยกจาก context รวม
 
 รันทดสอบย้อนหลังโดยไม่ติดต่อ Google ด้วย `.venv/Scripts/python.exe -m pytest -q tests/test_cutoff.py tests/test_round02.py` จากโฟลเดอร์โปรเจกต์ ชุดทดสอบใช้เอกสารบีบอัดและ manifest ใน `tests/fixtures/google/round02/` และเขียนฐานข้อมูลชั่วคราวแยกจากข้อมูลใช้งาน
+
+## สร้างชุดตรวจรับราย vendor จาก Run ID
+
+ค่าเริ่มต้นคือ Google ใช้ `--vendor openai` กับคำสั่ง build สำหรับ OpenAI แยกโฟลเดอร์ตาม vendor แม้ดึงใน Run ID เดียวกัน คำสั่ง capture และ summarize อ่านข้อมูลจากชุดที่เลือก
+
+```powershell
+$runId = (Get-Content data/runs.jsonl | ConvertFrom-Json | Where-Object { $_.vendor -eq 'openai' -and $_.status -eq 'success' } | Select-Object -Last 1).run_id
+$out = "docs/implementation-05-evidence/$runId/openai"
+./.venv/Scripts/python.exe -m scripts.acceptance build $runId --vendor openai --seed 5005 --out $out
+./.venv/Scripts/python.exe -m scripts.acceptance capture --out $out
+./.venv/Scripts/python.exe -m scripts.acceptance summarize --out $out
+```
+
+OpenAI ใช้ `developers.openai.com/api/docs/` เฉพาะแหล่งใน `vendors/openai.yaml` ดูราคาตาม tier, prompt_tokens และ cache_ttl ในรายละเอียด ค่าบริการเครื่องมือผูกกับรายการ Supported tools ของแต่ละรุ่น หน่วย container คือหนึ่ง session 20 นาทีต่อขนาดที่ระบุ กรณี alias ไม่มีราคาตรง ID ให้ตรวจคำเตือน V-13 ก่อนเทียบราคา
+
+ระบุ Run ID ที่สำเร็จ, seed และโฟลเดอร์ปลายทางว่าง ค่าเริ่มต้นของ `--data` คือ `data/` ของโครงการ หรือระบุโฟลเดอร์สำรองที่มีฐาน SQLite และ raw ของรอบนั้น
+
+```powershell
+$runId = 'c93d0b52d70a45fa98e50fd6bc2183bd'
+$out = "docs/implementation-05-evidence/$runId"
+./.venv/Scripts/python.exe -m scripts.acceptance build $runId --seed 5005 --out $out --data path/to/data
+./.venv/Scripts/python.exe -m scripts.acceptance capture --out $out --data path/to/data
+./.venv/Scripts/python.exe -m scripts.acceptance summarize --out $out
+```
+
+- `build` อ่าน SQLite แบบ read-only ตรง Run ID และบันทึก seed, ประชากร, hash, เวลาของรอบ และผลตรวจหลักฐานลงชุดตรวจรับ ระบุ `--scrape-commit` เมื่อยืนยัน commit ของงานดึงได้ หากฐานลบ snapshot ไปแล้ว คำสั่งจะแจ้ง Run ID ที่ขาด ถ้าไฟล์ raw หายหรือเสีย ผลระบุถึง Model ID และฟิลด์
+- `capture` สร้างภาพ Chrome จาก snapshot ที่ hash ตรง manifest และแสดงผลผ่าน Dashboard ในโหมดทดสอบ ใช้ข้อมูลจากรอบที่เลือกแม้จะมีรอบใหม่กว่า
+- ผู้ตรวจกรอกเฉพาะ `reviewer`, `reviewed_at` (ISO 8601 พร้อม offset เช่น `2026-12-18T18:00:00+07:00`), `result` (`pass` หรือ `different`) และ `reason` เมื่อพบความต่าง ใน `catalog.csv`, `sample3.csv` และ `sample20.csv` หากแก้ใน Excel ให้นำเข้าคอลัมน์เป็นข้อความเพื่อรักษา ID เวลา และเลขทศนิยม แล้วบันทึก CSV UTF-8
+- `summarize` ใช้ `manifest.json` และ `review-original.json` ตรวจแถวเดิม จับค่าต้นฉบับที่ถูกแก้ แถวซ้ำหรือขาด และผลคนละรอบ ดูรายการที่ต้องดำเนินการต่อจาก `pending.csv` ส่วน `targeted.csv` สำหรับ Flash Preview และ customtools แยกจากผลสรุป AC-02
+- การรันซ้ำในปลายทางเดิมคืน manifest เดิมและรักษาแบบตรวจที่กรอกแล้ว เมื่อข้อมูลหรือ seed เปลี่ยนให้ใช้โฟลเดอร์ใหม่ เก็บชุดตรวจรับทั้งหมดในเครื่องตาม `AGENTS.md`
 
 ## สคริปต์ทดลองเดิมสำหรับ Phase 0
 
