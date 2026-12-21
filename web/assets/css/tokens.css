@@ -5,6 +5,7 @@
   --green: #116356;
   --green-hover: #094e41;
   --on-accent: #fff;
+  --accent-fill: var(--green);
   --green-dot: #269971;
   --muted: #647774;
   --line: #dce4e1;
@@ -96,4 +97,17 @@
   --shadow-card: 0 2px 3px #08100c4f;
   --shadow-pin: 2px 0 2px #08100c40;
   --shadow-tip: 0 6px 25px #08100c80;
+}
+
+:root[data-custom-accent] {
+  --accent-fill: var(--user-accent);
+  --on-accent: var(--user-accent-ink);
+  --green: color-mix(in srgb, var(--user-accent) 25%, var(--ink-strong));
+  --focus-ring: var(--green);
+  --nav-active-bg: color-mix(in srgb, var(--user-accent) 14%, var(--surface));
+  --nav-active-ink: var(--green);
+}
+
+:root[data-theme="dark"][data-custom-accent] {
+  --green: color-mix(in srgb, var(--user-accent) 35%, var(--ink-strong));
 }

@@ -527,3 +527,30 @@ td.open {
   color: var(--nav-active-ink);
   font-weight: 600;
 }
+
+.theme-color {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 12px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.theme-color input {
+  width: 44px;
+  height: 32px;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+#reset-theme-accent {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#reset-theme-accent:disabled {
+  cursor: default;
+}

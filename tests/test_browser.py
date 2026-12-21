@@ -86,6 +86,26 @@ def test_local_ui(tmp_path):
             assert page.locator("html").get_attribute("data-theme") == "dark"
             page.emulate_media(color_scheme="light")
             page.wait_for_selector("html[data-theme='light'] table")
+            switch_theme.click()
+            color = theme.get_by_label("สีเน้น")
+            color.fill("#e6abf1")
+            refresh = page.locator("#refresh")
+            assert refresh.evaluate("(el) => getComputedStyle(el).backgroundColor") == (
+                "rgb(230, 171, 241)"
+            )
+            assert refresh.evaluate("(el) => getComputedStyle(el).color") == "rgb(0, 0, 0)"
+            page.reload()
+            page.wait_for_selector("table")
+            switch_theme.click()
+            assert color.input_value() == "#e6abf1"
+            color.fill("#201130")
+            assert refresh.evaluate("(el) => getComputedStyle(el).color") == (
+                "rgb(255, 255, 255)"
+            )
+            theme.get_by_role("button", name="คืนสีเริ่มต้น").click()
+            assert color.input_value() == "#116356"
+            assert page.locator("html[data-custom-accent]").count() == 0
+            switch_theme.click()
             for tab in ["home", "events", "changes", "runs", "models"]:
                 page.locator(f'nav a[href="#{tab}"]').click()
                 page.wait_for_selector("table", timeout=5000)
