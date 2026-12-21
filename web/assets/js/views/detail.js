@@ -126,15 +126,21 @@ export function renderDetailView(state, ctx) {
           ),
         ]);
       }
-      for (const [mode, v] of Object.entries(m.max_output_tokens_by_mode || {})) {
-        entries.push([
-          `Max output · ${mode}`,
-          cell(
-            v,
-            m.provenance?.["max_output_tokens_by_mode." + mode] || m.provenance?.max_output_tokens,
-            money(v),
-          ),
-        ]);
+      for (const field of ["max_input_tokens", "max_output_tokens"]) {
+        for (const [mode, value] of Object.entries(m[field + "_by_mode"] || {})) {
+          entries.push([
+            `${FIELD_NAMES[field]} · ${mode}`,
+            cell(value, m.provenance?.[field + "_by_mode." + mode] || m.provenance?.[field], money(value)),
+          ]);
+        }
+        for (const [mode, choices] of Object.entries(m[field]?.mode_conflicts || {})) {
+          for (const choice of choices) {
+            entries.push([
+              `${FIELD_NAMES[field]} · ${mode} · ข้อมูลขัดกัน`,
+              cell(choice.value, choice.evidence, money(choice.value)),
+            ]);
+          }
+        }
       }
       for (const k of ["context_window", "max_input_tokens", "max_output_tokens", "reasoning"]) {
         for (const c of m[k]?.choices || []) {

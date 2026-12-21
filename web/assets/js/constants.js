@@ -115,6 +115,8 @@ export const FIELD_NAMES = Object.freeze({
   messages: "ผลตรวจโดยละเอียด",
   price_scope: "ขอบเขตราคา",
   basis_evidence: "อ้างอิงฐานราคา",
+  old_basis_evidence: "อ้างอิงฐานราคาเดิม",
+  new_basis_evidence: "อ้างอิงฐานราคาใหม่",
 });
 
 export const TIME_WINDOW_NAMES = Object.freeze({

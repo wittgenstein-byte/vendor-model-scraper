@@ -106,8 +106,11 @@ def claims(model):
         value = model.get(field)
         if field.startswith("reasoning."):
             value = model.get("reasoning", {}).get(field.split(".", 1)[1])
-        if field.startswith("max_output_tokens_by_mode."):
-            value = model.get("max_output_tokens_by_mode", {}).get(field.split(".")[1])
+        if field.startswith(
+            ("max_input_tokens_by_mode.", "max_output_tokens_by_mode.")
+        ):
+            group, mode = field.split(".", 1)
+            value = model.get(group, {}).get(mode)
         proof = provenance.get(field)
         status = value.get("status", "") if isinstance(value, dict) else ""
         expected = (
@@ -139,6 +142,16 @@ def claims(model):
             yield from replacements(field, value, proof, "replacement")
         elif value is not None or expected:
             yield field, "value", value, proof, expected
+    for field in ("max_input_tokens", "max_output_tokens"):
+        for mode, choices in model.get(field, {}).get("mode_conflicts", {}).items():
+            for choice in choices:
+                yield (
+                    f"{field}_by_mode.{mode}",
+                    "conflict",
+                    choice["value"],
+                    choice["evidence"],
+                    True,
+                )
     if "reasoning.default" in provenance:
         yield (
             "reasoning.default",

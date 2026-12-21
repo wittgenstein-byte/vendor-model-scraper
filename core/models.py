@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
+from itertools import pairwise
 
 from .evidence import evidence_error
 
@@ -242,6 +243,23 @@ def percent(old, new):
     )
 
 
+def prompt_token_bounds(condition):
+    """Translate explicit pricing bands into inclusive integer endpoints."""
+    if not isinstance(condition, str):
+        return None
+    if interval := re.fullmatch(r"([\[(])(\d+),(\d+)([\])])", condition):
+        left, start, end, right = interval.groups()
+        low, high = int(start) + (left == "("), int(end) - (right == ")")
+        return (low, high) if low <= high else None
+    if bound := re.fullmatch(r"(<=|<|>=|>)(\d+)", condition):
+        op, value = bound[1], int(bound[2])
+        if op.startswith("<"):
+            high = value - (op == "<")
+            return (0, high) if high >= 0 else None
+        return value + (op == ">"), None
+    return None
+
+
 def validate(model, day, issues):
     def check(ok, code, description):
         if not ok:
@@ -258,7 +276,8 @@ def validate(model, day, issues):
         check(1000 <= context <= 20000000, 7, "context window นอกช่วง")
         limits = [model[f].get("value") for f in FIELDS[1:3]]
         limits.append(model.get("max_output_tokens_default"))
-        limits.extend(model["max_output_tokens"].get("by_mode", {}).values())
+        for field in ("max_input_tokens", "max_output_tokens"):
+            limits.extend(model[field].get("by_mode", {}).values())
         check(
             all(n <= context for n in limits if n is not None),
             6,
@@ -281,7 +300,8 @@ def validate(model, day, issues):
             "ค่าเริ่มต้น reasoning ไม่อยู่ในรายการ",
         )
     groups = defaultdict(dict)
-    steps = defaultdict(dict)
+    bands = defaultdict(lambda: defaultdict(set))
+    schedule = defaultdict(dict)
     for p in model["prices"]:
         if p["status"] != "ok":
             continue
@@ -302,12 +322,16 @@ def validate(model, day, issues):
         cond = dict(p.get("condition") or {})
         group = (unit, p["service_tier"], p["region"])
         groups[group + (canonical(cond),)][p["component"]] = amount
-        step = cond.pop("prompt_tokens", None) or cond.pop("time_window", None)
-        if step:
+        prompt = cond.pop("prompt_tokens", None)
+        if bounds := prompt_token_bounds(prompt):
             key = group + (p["component"], canonical(cond))
-            steps[key]["high" if step.startswith(">") or step == "peak" else "low"] = (
-                amount
-            )
+            bands[key][bounds].add(amount)
+        elif not prompt and (window := cond.pop("time_window", None)) in {
+            "peak",
+            "off_peak",
+        }:
+            key = group + (p["component"], canonical(cond))
+            schedule[key][window] = amount
     for group in groups.values():
         if "input" in group:
             if "output" in group:
@@ -316,9 +340,24 @@ def validate(model, day, issues):
                 check(
                     group["cache_read"] < group["input"], 4, "cache read ไม่ต่ำกว่า input"
                 )
-    for step in steps.values():
-        if "high" in step and "low" in step:
-            check(step["high"] >= step["low"], 5, "ราคาขั้นบนต่ำกว่าขั้นปกติ")
+    for ranges in bands.values():
+        ordered = sorted(
+            ranges, key=lambda bounds: (bounds[0], bounds[1] is None, bounds[1])
+        )
+        for lower, upper in pairwise(ordered):
+            if (
+                lower[1] is not None
+                and lower[1] + 1 == upper[0]
+                and (len(ranges[lower]) == len(ranges[upper]) == 1)
+            ):
+                check(
+                    next(iter(ranges[upper])) >= next(iter(ranges[lower])),
+                    5,
+                    f"ราคาขั้นบนต่ำกว่าขั้นปกติ ({lower[1]} → {upper[0]} tokens)",
+                )
+    for step in schedule.values():
+        if "peak" in step and "off_peak" in step:
+            check(step["peak"] >= step["off_peak"], 5, "ราคาช่วง peak ต่ำกว่า off-peak")
     if model["category"] == "text":
         missing = {"input", "output"} - {k for g in groups.values() for k in g}
         if missing:
@@ -421,7 +460,8 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
                 if verified(e):
                     verified_rows.append({"value": value, "evidence": e})
             if key in TOKEN_FIELDS and any(
-                c["value"].get("value") is not None and not c["value"].get("approximate")
+                c["value"].get("value") is not None
+                and not c["value"].get("approximate")
                 for c in verified_rows
             ):
                 verified_rows = [
@@ -526,6 +566,41 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
                     m["provenance"]["max_output_tokens_by_mode." + name] = info[
                         "evidence"
                     ]
+        for field in ("max_input_tokens", "max_output_tokens"):
+            merge_limit_modes(m, field, ranked, verified, issues)
         validate(m, day, issues)
         result.append(m)
     return result
+
+
+def merge_limit_modes(model, field, rows, verified, issues):
+    """Validate individual mode proofs without substituting them for the default."""
+    value = model[field]
+    choices = defaultdict(dict)
+    for row in rows:
+        for mode, info in row.get("limit_modes", {}).get(field, {}).items():
+            amount, proof = info.get("value"), info.get("evidence")
+            if type(amount) is int and amount > 0 and verified(proof):
+                choices[mode].setdefault(amount, proof)
+            else:
+                issues.append(f"V-14 หลักฐานไม่ครบสำหรับ {field}.{mode}")
+    if value["status"] != "ok":
+        return
+    evidence = model["provenance"]
+    for mode, claims in choices.items():
+        path = f"{field}_by_mode.{mode}"
+        if mode in value.get("by_mode", {}):
+            prior = value["by_mode"][mode]
+            claims.setdefault(prior, evidence.get(path) or evidence[field])
+        if len(claims) > 1:
+            issues.append(f"W {field}.{mode} ข้อมูลขัดกัน")
+            value.get("by_mode", {}).pop(mode, None)
+            evidence.pop(path, None)
+            value.setdefault("mode_conflicts", {})[mode] = [
+                {"value": amount, "evidence": proof} for amount, proof in claims.items()
+            ]
+        else:
+            ((amount, proof),) = claims.items()
+            value.setdefault("by_mode", {})[mode] = amount
+            model[f"{field}_by_mode"] = value["by_mode"]
+            evidence[path] = proof

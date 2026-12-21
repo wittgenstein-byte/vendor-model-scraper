@@ -66,7 +66,7 @@ export function renderModelsTable(state, ctx) {
             (p.region ?? null) === (scope.region ?? null) &&
             (!scope.billing_tier || p.condition?.billing_tier === scope.billing_tier) &&
             !p.condition?.promotion &&
-            !p.condition?.modality &&
+            (!p.condition?.modality || p.condition.modality === "non-audio") &&
             (!p.effective_from || p.effective_from <= day) &&
             (!p.effective_to || p.effective_to >= day),
         );
@@ -77,6 +77,7 @@ export function renderModelsTable(state, ctx) {
             .map((a) => {
               const tags = [
                 a.condition?.prompt_tokens,
+                a.condition?.mode,
                 formatTimeWindow(a.condition?.time_window),
               ].filter(Boolean);
               const extraTip = a.condition?.time_window_schedule

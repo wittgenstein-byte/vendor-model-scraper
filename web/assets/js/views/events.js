@@ -1,10 +1,14 @@
 import { renderIsolated } from "../components/boundary.js";
-import { buildRow } from "../components/cells.js";
+import { buildRow, cell } from "../components/cells.js";
 import { matchesFilters, renderFilterBar, renderSelect } from "../components/filters.js";
 import { renderTable } from "../components/table.js";
 import { FIELD_NAMES } from "../constants.js";
+import { normalizeEvidenceList, renderEvidenceLink } from "../format.js";
 
 export function renderEventsTable(events, vendor, ctx) {
+  const basisKeys = ["old_basis_evidence", "new_basis_evidence"].filter(
+    (key) => events.some((event) => normalizeEvidenceList(event[key]).length),
+  );
   const keys = [
     "model_id",
     "detected_at",
@@ -13,6 +17,7 @@ export function renderEventsTable(events, vendor, ctx) {
     "component",
     "old_amount_usd",
     "new_amount_usd",
+    ...basisKeys,
     "change_pct",
     "service_tier",
     "unit",
@@ -24,7 +29,7 @@ export function renderEventsTable(events, vendor, ctx) {
   ];
   const rows = events.map((e) => {
     const proof = e.new_evidence || e.old_evidence;
-    return buildRow(
+    const row = buildRow(
       e,
       keys,
       {
@@ -39,6 +44,18 @@ export function renderEventsTable(events, vendor, ctx) {
       },
       ctx,
     );
+    for (const key of basisKeys) {
+      const sources = normalizeEvidenceList(e[key]);
+      const names = sources.map((source) => source.locator || "หลักฐานฐานราคา");
+      row.cells[key] = {
+        ...cell(names.join(" | "), null, null, sources.length
+          ? () => sources.map((source, index) =>
+            renderEvidenceLink(names[index], source, ctx.domainsOf(e.vendor))).join(" · ")
+          : null),
+        sources,
+      };
+    }
+    return row;
   });
   return renderTable({ id: "events", title: "เหตุการณ์ราคา", keys, rows, vendor }, ctx);
 }
