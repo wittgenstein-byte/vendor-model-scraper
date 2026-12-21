@@ -1,6 +1,6 @@
 vendor: xai
 display_name: xAI API
-enabled: false
+enabled: ture
 official_domains: [docs.grok.com]
 token_abbrev_base: null
 not_published: [max_input_tokens, max_output_tokens, knowledge_cutoff]
