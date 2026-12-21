@@ -1,5 +1,15 @@
 import { BANGKOK_OFFSET_MS, FIELD_NAMES, STATUS_NAMES } from "./constants.js";
 
+const THAI_DATE = new Intl.DateTimeFormat("th-TH", {
+  timeZone: "Asia/Bangkok",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const MONEY = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
+
 const ESC_MAP = Object.freeze({
   "&": "&amp;",
   "<": "&lt;",
@@ -25,16 +35,7 @@ export function formatThaiDate(input) {
   if (!input) return "—";
   const parsed = new Date(input);
   if (Number.isNaN(parsed.getTime())) return String(input);
-  return (
-    parsed.toLocaleString("th-TH", {
-      timeZone: "Asia/Bangkok",
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    }) + " น. (ไทย)"
-  );
+  return THAI_DATE.format(parsed) + " น. (ไทย)";
 }
 
 export function toThaiYmd(input) {
@@ -44,7 +45,7 @@ export function toThaiYmd(input) {
 }
 
 export function money(value) {
-  return Number(value).toLocaleString("en-US", { maximumFractionDigits: 6 });
+  return MONEY.format(Number(value));
 }
 
 export function tag(status) {

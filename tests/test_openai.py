@@ -1,11 +1,12 @@
 import json
+from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
 from adapters.openai import parse
 from core.app import database, run
 from core.history import latest
-from core.sources import ROOT, Document, Replay, vendors
+from core.sources import ROOT, Document, Replay, archive, vendors
 from scripts.acceptance import build, csv_read
 from web.app import create_app
 
@@ -102,3 +103,46 @@ def test_openai_wrong_detail_and_missing_prices(tmp_path):
 
     result = run(tmp_path, selected="openai", fixture=True, factory=factory)
     assert result["openai"]["status"] == "adapter_broken"
+
+
+def test_daybreak_price_gap_never_removes_prices(tmp_path):
+    mid = "gpt-daybreak-red-latest"
+    has_prices = True
+
+    class DaybreakReplay(Replay):
+        def get(self, source, url, ids=()):
+            doc = super().get(source, url, ids)
+            if source["id"] != "pricing" or not has_prices:
+                return doc
+            extra = (
+                '\n<a id="text-tokens"></a>\nStandard\n'
+                "| Model | Input | Output |\n| --- | --- | --- |\n"
+                f"| {mid} | $2.00 | $8.00 |\n"
+            )
+            sha, text, _ = archive(self.root, (doc.text + extra).encode())
+            return replace(doc, sha=sha, text=text)
+
+    def factory(config, root, record):
+        return DaybreakReplay(ROOT / "tests/fixtures/openai", root, record)
+
+    baseline = None
+    for has_prices in (True, False, True):
+        result = run(tmp_path, selected="openai", fixture=True, factory=factory)[
+            "openai"
+        ]
+        assert result["status"] == "success"
+        with database(tmp_path) as db:
+            model = latest(db, "openai")[1][mid]
+            if has_prices:
+                assert "price_reason" not in model
+            else:
+                assert "input, output" in model["price_reason"]
+            events = db.execute(
+                "SELECT event FROM price_events WHERE vendor='openai' AND model_id=? ORDER BY rowid",
+                (mid,),
+            )
+            observed = [r[0] for r in events]
+            if baseline is None:
+                baseline = observed
+                assert len(baseline) >= 2 and set(baseline) == {"added"}
+            assert observed == baseline

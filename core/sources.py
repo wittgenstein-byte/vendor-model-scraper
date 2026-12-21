@@ -25,11 +25,11 @@ def now():
     return datetime.now(UTC).isoformat(timespec="microseconds")
 
 
-def vendors(folder=ROOT / "vendors"):
+def vendors(folder=ROOT / "vendors", *, include_disabled=False):
     result = {}
     for path in folder.glob("*.yaml"):
         config = yaml.safe_load(path.read_text("utf-8"))
-        if config["enabled"]:
+        if config["enabled"] or include_disabled:
             slug = config["vendor"]
             if not re.fullmatch(r"[a-z][a-z0-9_-]*", slug) or slug != path.stem:
                 raise ValueError("Invalid adapter name")

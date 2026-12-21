@@ -104,6 +104,8 @@ def claims(model):
         if field in {"prices", "cutoff_by_kind"}:
             continue
         value = model.get(field)
+        if field.startswith("reasoning."):
+            value = model.get("reasoning", {}).get(field.split(".", 1)[1])
         if field.startswith("max_output_tokens_by_mode."):
             value = model.get("max_output_tokens_by_mode", {}).get(field.split(".")[1])
         proof = provenance.get(field)
@@ -250,6 +252,27 @@ def catalog(root, run, models, sources, config):
                 body,
             )
         )
+        if config["vendor"] == "anthropic":
+            for line in body.splitlines():
+                if not line.lstrip().startswith("|") or not re.search(
+                    r"\bClaude\b", line
+                ):
+                    continue
+                ids = re.findall(r"`(claude-[\w.-]+)`", line)
+                entries.extend((line.strip(), mid) for mid in ids)
+                if not ids and not re.search(
+                    r"\b(?:API model ID|Model ID)\b", line, re.IGNORECASE
+                ):
+                    rows.append(
+                        {
+                            "model_id": "",
+                            "automatic": "unparsed_source",
+                            "reference": line.strip(),
+                            "source_url": index["url"],
+                            "raw_sha256": index["sha"],
+                            "fetched_at": index["fetched_at"],
+                        }
+                    )
         for label, model_id in entries:
             state = "review_exclusion"
             if model_id in indexed:
@@ -352,7 +375,7 @@ COLUMNS = (
 
 
 def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDOR):
-    config = vendors()[vendor]
+    config = vendors(include_disabled=True)[vendor]
     run, models, payloads = snapshot(root, run_id, vendor)
     sources = payloads["sources"]
     methods = {s["id"]: s["method"] for s in config["sources"]}
@@ -519,10 +542,58 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
             for (field, kind), count in sorted(counts.items())
         ],
     )
+    write_completeness(out, models)
     write_json(out / "review-original.json", expected_reviews)
     write_json(out / "run.json", {**run, **payloads})
     write_json(out / "manifest.json", manifest)
     return manifest
+
+
+def write_completeness(out, models):
+    totals = defaultdict(Counter)
+    gap_rows = []
+    for model in models:
+        if model["category"] != "text":
+            continue
+        for field in (*FIELDS, "prices"):
+            if field == "prices":
+                status = (
+                    "missing_pair"
+                    if model.get("price_reason")
+                    else model.get("prices_status", "missing")
+                )
+                reason = model.get("price_reason")
+            else:
+                status = model.get(field, {}).get("status", "missing")
+                reason = (
+                    model.get("cutoff_reason") if field == "knowledge_cutoff" else None
+                )
+            totals[field][status] += 1
+            if status != "ok":
+                gap_rows.append(
+                    {
+                        "model_id": model["model_id"],
+                        "field": field,
+                        "status": status,
+                        "reason": reason or status,
+                    }
+                )
+    csv_write(
+        out / "completeness.csv",
+        ("field", "expected", "confirmed", "statuses"),
+        [
+            {
+                "field": field,
+                "expected": sum(counts.values()),
+                "confirmed": counts["ok"],
+                "statuses": dict(counts),
+            }
+            for field, counts in totals.items()
+        ],
+    )
+    csv_write(
+        out / "field-gaps.csv", ("model_id", "field", "status", "reason"), gap_rows
+    )
 
 
 def summarize(out):
@@ -615,7 +686,7 @@ def capture(root, out):
     run, models, payloads = snapshot(root, manifest["run_id"], vendor)
     if digest([run, models, payloads]) != manifest["input_sha256"]:
         raise ValueError("Snapshot differs from the acceptance manifest")
-    config = vendors()[vendor]
+    config = vendors(include_disabled=True)[vendor]
     data = {
         **payloads,
         "models": models,
@@ -667,17 +738,19 @@ def capture(root, out):
             ("runs", "D-06"),
             *((f"detail/{vendor}%2F{mid}", mid) for mid in targets if mid in available),
         ):
-            page.goto("http://testserver/#" + view)
-            page.wait_for_function(
-                """view => {
-                    const [kind, id] = view.split('/');
-                    return page === kind && (!id || params === decodeURIComponent(id))
-                        && !!document.querySelector('#view tbody');
-                }""",
-                arg=view,
-            )
+            # Reload each route so a previous view cannot satisfy the readiness check.
+            page.goto("http://testserver/?capture=" + image + "#" + view)
+            page.locator("#view tbody").first.wait_for()
+            if view.startswith("detail/"):
+                page.locator("#view").get_by_text(image, exact=True).first.wait_for()
+            if view == "models":
+                page.locator("#query").wait_for()
             assert page.evaluate("db.runs[0].run_id") == run["run_id"]
             page.screenshot(path=out / (image + ".png"))
+            if view.startswith("detail/"):
+                with page.expect_download() as download:
+                    page.locator('#view [data-action="csv"]').first.click()
+                download.value.save_as(out / (image + "-detail.csv"))
     return {
         "run_id": run["run_id"],
         "captured_models": [mid for mid in targets if mid in available],
@@ -689,7 +762,11 @@ def main():
     commands = cli.add_subparsers(dest="command", required=True)
     prepare = commands.add_parser("build")
     prepare.add_argument("run_id")
-    prepare.add_argument("--vendor", choices=sorted(vendors()), default=DEFAULT_VENDOR)
+    prepare.add_argument(
+        "--vendor",
+        choices=sorted(vendors(include_disabled=True)),
+        default=DEFAULT_VENDOR,
+    )
     prepare.add_argument("--data", type=Path, default=ROOT / "data")
     prepare.add_argument("--seed", type=int, required=True)
     prepare.add_argument("--scrape-commit", default="unknown")

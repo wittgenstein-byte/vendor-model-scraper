@@ -308,11 +308,15 @@ def validate(model, day, issues):
         if "high" in step and "low" in step:
             check(step["high"] >= step["low"], 5, "ราคาขั้นบนต่ำกว่าขั้นปกติ")
     if model["category"] == "text":
-        check(
-            {"input", "output"} <= {k for g in groups.values() for k in g},
-            13,
-            "ราคา input หรือ output ไม่ครบ",
-        )
+        missing = {"input", "output"} - {k for g in groups.values() for k in g}
+        if missing:
+            model["price_reason"] = (
+                "ไม่มีราคาที่มีหลักฐาน ใช้ได้กับ ID นี้ ณ วันที่ของรอบ สำหรับ "
+                + ", ".join(sorted(missing))
+            )
+            check(False, 13, model["price_reason"])
+        else:
+            model.pop("price_reason", None)
     model["prices_status"] = "ok" if model["prices"] else "parse_failed"
     if any(p["status"] != "ok" for p in model["prices"]):
         model["prices_status"] = (
@@ -459,6 +463,11 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
         if "by_mode" in out:
             m["max_output_tokens_by_mode"] = out["by_mode"]
         for r in rows:
+            if "reasoning_always_on" in r and m["reasoning"]["status"] == "ok":
+                always_on, proof = r["reasoning_always_on"]
+                if verified(proof):
+                    m["reasoning"]["always_on"] = always_on
+                    m["provenance"]["reasoning.always_on"] = proof
             if "reasoning_default" in r and m["reasoning"]["status"] == "ok":
                 default, proof = r["reasoning_default"]
                 if verified(proof) and default in m["reasoning"].get("levels", []):

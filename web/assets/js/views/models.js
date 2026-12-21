@@ -62,20 +62,21 @@ export function renderModelsTable(state, ctx) {
             (!p.effective_to || p.effective_to >= day),
         );
         const good = matched.filter((a) => a.status === "ok");
-        const refs = good
-          .map((a) =>
-            renderEvidenceLink(
-              "$" + money(a.amount_usd) + (a.condition?.prompt_tokens ? ` (${a.condition.prompt_tokens})` : ""),
+        const refs = () => good
+          .map((a) => {
+            const tags = [a.condition?.prompt_tokens, a.condition?.time_window].filter(Boolean);
+            return renderEvidenceLink(
+              "$" + money(a.amount_usd) + (tags.length ? ` (${tags.join(", ")})` : ""),
               a.evidence,
               allowed,
-            ),
-          )
+            );
+          })
           .join("<br>");
         row.cells[k] = cell(
           good.map((a) => a.amount_usd).join(" | "),
           good[0]?.evidence,
           null,
-          refs || muted(matched.length ? matched[0].status : "—"),
+          good.length ? refs : muted(matched.length ? matched[0].status : "—"),
         );
       }
       row.cells.validation = cell(

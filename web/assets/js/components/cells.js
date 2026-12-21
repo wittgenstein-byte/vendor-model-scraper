@@ -18,6 +18,7 @@ export function cell(value, e = null, display = value, html = null) {
 
 export function showCell(c, allowedDomains) {
   if (!c) return "—";
+  if (typeof c.html === "function") return c.html();
   if (c.html != null) return c.html;
   if (c.display == null || c.display === "") return "—";
   return renderEvidenceLink(c.display, c.e, allowedDomains);
@@ -179,7 +180,7 @@ export function buildRow(obj, keys, proof = {}, ctx = {}) {
       const meta = modelsByKey.get(refKey(obj));
       if (meta) {
         proofs[k] = meta.provenance?.model_id;
-        html = detailsLink(obj) + renderEvidenceLink(v, proofs[k], allowedDomains);
+        html = () => detailsLink(obj) + renderEvidenceLink(v, proofs[k], allowedDomains);
       }
     }
     cells[k] = cell(v, proofs[k], display, html);

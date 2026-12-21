@@ -1,0 +1,65 @@
+[
+  {
+    "file": "models.md",
+    "url": "https://platform.claude.com/docs/en/models/overview.md",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "49487e6a9882c927ce0c103f1bfaa9745725ac274fa7670d8b782e71c8e41944"
+  },
+  {
+    "file": "index.md",
+    "url": "https://platform.claude.com/llms.txt",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "7cd077ac3af76fece1394738a5427135e772f12ff79959bd1879cf47d67beb4b"
+  },
+  {
+    "file": "pricing.md",
+    "url": "https://platform.claude.com/docs/en/about-claude/pricing.md",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "1cb3452f31160a3da01cd28067ddbbd48a458b029cb6ccefc3a961c287247e4f"
+  },
+  {
+    "file": "versions.md",
+    "url": "https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions.md",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "4741ace84c33a742c7c1412c6c56a4f885cdf9ffd873034064c8a889c3de1b50"
+  },
+  {
+    "file": "deprecations.md",
+    "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations.md",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "41a1a4936603d6e5bda8d2194e3429a12d6b2fa2ad9c526422313613055018f0"
+  },
+  {
+    "file": "effort.md",
+    "url": "https://platform.claude.com/docs/en/build-with-claude/effort.md",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "1ceda76d5e64d5c025cfda9fdbc2f74c11711bcdced32e86175c6a549f64232f"
+  },
+  {
+    "file": "thinking.md",
+    "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting.md",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "04e204860f42a66d47e475d3801c3eb85658394f3d2e8fd9f1176c871449802a"
+  },
+  {
+    "file": "opus-5-5.md",
+    "url": "https://platform.claude.com/docs/en/models/opus-5-5/overview.md",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "3e97229610d0e050e41fd1c83a57d7673890f099d4827f249fef46574606efcd"
+  },
+  {
+    "file": "haiku-5-5.md",
+    "url": "https://platform.claude.com/docs/en/models/haiku-5-5/overview.md",
+    "status": 200,
+    "utc": "2026-12-21T00:00:00+00:00",
+    "sha256": "a6c1f90bbc610988ef7ceb39d2076973c8577c0b665dac851401cce1ce5601a3"
+  }
+]

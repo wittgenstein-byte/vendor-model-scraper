@@ -189,6 +189,8 @@ def test_cutoff_recovery_dashboard(tmp_path, offline_google):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(channel=os.getenv("VMS_BROWSER", "chrome"))
             page = browser.new_page(viewport={"width": 1400, "height": 900})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
 
             def download(name, index=0):
                 with page.expect_download() as pending:
@@ -220,8 +222,25 @@ def test_cutoff_recovery_dashboard(tmp_path, offline_google):
                     {"step": i, "run_id": rid, "model": model, "changes": changes}
                 )
 
-                page.goto(f"{base}/?step={i}#models")
-                page.wait_for_selector("#query")
+                try:
+                    with page.expect_response(
+                        lambda response: response.url == base + "/catalog"
+                    ) as fetched:
+                        page.goto(f"{base}/?step={i}#models/google")
+                    response = fetched.value
+                    assert response.ok
+                    assert response.json()["vendors"]["google"]["last"]["run_id"] == rid
+                    page.wait_for_selector("#query")
+                except Exception:
+                    page.screenshot(path=folder / f"failed-step-{i}.png")
+                    (folder / f"failed-step-{i}.json").write_text(
+                        json.dumps(
+                            {"url": page.url, "run_id": rid, "page_errors": errors},
+                            ensure_ascii=False,
+                        ),
+                        encoding="utf-8",
+                    )
+                    raise
                 page.fill("#query", MID)
                 row = page.locator("tbody tr")
                 assert row.count() == 1

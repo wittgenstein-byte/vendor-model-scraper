@@ -15,6 +15,8 @@ def collect(config, fetcher, root, day, report):
     failures = defaultdict(list)
     required_failure = False
     seen = set()
+    catalog_ids = set()
+    linked_ids = set()
     while queue:
         (sid, url), ids = next(iter(queue.items()))
         ids = list(dict.fromkeys(ids))
@@ -57,12 +59,20 @@ def collect(config, fetcher, root, day, report):
             return "adapter_broken", []
         fragments.extend(rows)
         for row in rows:
+            mid = row["model_id"]
+            if row.get("catalog"):
+                catalog_ids.add(mid)
             if row.get("problem"):
                 report({"source": sid, "url": url, "error": row["problem"]})
-            for target, slug in row.get("links", []):
+            links = row.get("links", [])
+            if mid in catalog_ids and mid not in linked_ids and not links:
+                links = row.get("catalog_links", [])
+            if links:
+                linked_ids.add(mid)
+            for target, slug in links:
                 link = sources[target]["url"].replace("{slug}", slug)
                 if (target, link) not in seen:
-                    queue.setdefault((target, link), []).append(row["model_id"])
+                    queue.setdefault((target, link), []).append(mid)
     if required_failure:
         return "source_unavailable", []
     if hasattr(adapter, "combine"):

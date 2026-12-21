@@ -54,6 +54,12 @@ export function renderDetailView(state, ctx) {
       if (m.reasoning?.status === "ok") {
         entries.push(["Thinking control", cell(m.reasoning.control, m.provenance?.reasoning)]);
       }
+      if (m.reasoning?.always_on) {
+        entries.push(["Thinking", cell("always_on", m.provenance?.["reasoning.always_on"] || m.provenance?.reasoning)]);
+      }
+      if (m.price_reason) {
+        entries.push(["V-13", cell("missing_pair")]);
+      }
       if (m.reasoning?.budget_range) {
         entries.push(["Thinking budget", cell(txt(m.reasoning.budget_range), m.provenance?.reasoning)]);
       }
@@ -102,7 +108,7 @@ export function renderDetailView(state, ctx) {
           reason:
             k === FIELD_NAMES.knowledge_cutoff
               ? { ...cell(m.cutoff_reason), sources: audits.map((s) => s.proof) }
-              : cell(null),
+              : cell(k === "V-13" ? m.price_reason : null),
         },
       }));
       const checks = audits
