@@ -1,13 +1,120 @@
 import json
 
+import pytest
+
+from adapters import anthropic
 from core.app import database, run
 from core.history import latest
-from core.sources import ROOT, Replay, Unavailable, read_raw, vendors
+from core.sources import ROOT, Document, Replay, Unavailable, read_raw, vendors
 from scripts.acceptance import build, csv_read
 
 OPUS = "claude-opus-5-5"
 HAIKU = "claude-haiku-5-5"
 SONNET = "claude-sonnet-4-20250514"
+
+
+def markdown(source, text, ids=()):
+    return anthropic.parse(
+        source,
+        Document("https://platform.claude.com/", "http_markdown", text, "", "", ids),
+    )
+
+
+def test_all_models_with_platform_ids_and_pricing_bands():
+    rows = markdown(
+        "models",
+        """
+| Feature | Claude Haiku 5.5 |
+| --- | --- |
+| Claude API ID | `claude-haiku-5-5` |
+
+| Model | Capabilities: Context window | Capabilities: Max output |
+| --- | --- | --- |
+| [Claude Haiku 5.5](/docs/en/models/haiku-5-5/overview) | 1M tokens | 128K tokens |
+| Claude Sonnet 4 ([retired](/old)) | 200K tokens | 64K tokens |
+""",
+    )
+    assert len(rows) == 2 and rows[0]["links"] == [("detail", "haiku-5-5")]
+    rows += markdown(
+        "deprecations",
+        """
+| API model name | Current state |
+| --- | --- |
+| claude-sonnet-4-20250514 | Retired |
+""",
+    )
+    rows += markdown(
+        "detail",
+        """
+| Platform | Model ID |
+| --- | --- |
+| Claude API | `claude-haiku-5-5` |
+| Other | `claude-wrong-5` |
+
+| Feature | Value |
+| --- | --- |
+| [Context window](/context) | 1M tokens |
+| Max output | 128K tokens |
+| [Max output (Batch API, beta)](/batch) | 300K tokens |
+| Reliable knowledge cutoff | Jun 2026 |
+| Training data cutoff | Aug 2026 |
+""",
+        (HAIKU,),
+    )
+    rows += markdown(
+        "pricing",
+        """
+| Model | Base input tokens | Cache hits and refreshes | Output tokens |
+| --- | --- | --- | --- |
+| Claude Haiku 5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.01 / MTok<sup>1</sup> | $0.50 / MTok |
+| Claude Haiku 5.5 (for prompts over 100,000 tokens) | $0.50 / MTok | $0.05 / MTok | $2.50 / MTok |
+
+| Model | Input | Output |
+| --- | --- | --- |
+| Claude Haiku 5.5 | $0.05 / MTok | $0.25 / MTok |
+""",
+    )
+    anthropic.combine(rows)
+    assert [r["model_id"] for r in rows if r.get("catalog")] == [HAIKU, SONNET]
+    assert SONNET in rows[1]["proof"]["model_id"]["excerpt"]
+    detail = rows[3]
+    assert detail["values"]["max_output_tokens"]["value"] == 128000
+    assert detail["limit_modes"]["max_output_tokens"]["batch_beta"]["value"] == 300000
+    assert [v["value"] for v, _ in detail["cutoff_candidates"]] == [
+        "2026-06",
+        "2026-08",
+    ]
+    prices = [p for r in rows for p in r.get("prices", [])]
+    assert len(prices) == 6
+    assert {
+        p["condition"]["prompt_tokens"]: p["amount_usd"]
+        for p in prices
+        if p["component"] == "input"
+    } == {"<=100000": "0.10", ">100000": "0.50"}
+
+
+def test_catalog_needs_unambiguous_api_id():
+    rows = markdown(
+        "models",
+        """
+| Model | Capabilities: Context window |
+| --- | --- |
+| Claude Sonnet 4 | 200K tokens |
+""",
+    )
+    with pytest.raises(ValueError, match="Missing or ambiguous"):
+        anthropic.combine(rows)
+    rows += markdown(
+        "deprecations",
+        """
+| API model name | Current state |
+| --- | --- |
+| claude-sonnet-4-20250514 | Retired |
+| claude-sonnet-4-20250701 | Retired |
+""",
+    )
+    with pytest.raises(ValueError, match="Missing or ambiguous"):
+        anthropic.combine(rows)
 
 
 def test_anthropic_replay_and_evidence(tmp_path):

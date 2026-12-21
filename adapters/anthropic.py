@@ -13,6 +13,7 @@ DATE_FORMATS = (
     ("%B %d, %Y", "%Y-%m-%d", "day"),
     ("%Y-%m-%d", "%Y-%m-%d", "day"),
     ("%B %Y", "%Y-%m", "month"),
+    ("%b %Y", "%Y-%m", "month"),
     ("%Y-%m", "%Y-%m", "month"),
     ("%Y", "%Y", "year"),
 )
@@ -66,8 +67,85 @@ def date(raw):
     return None
 
 
+def catalog_name(raw):
+    match = re.match(r"^\[?(Claude [A-Za-z]+ \d+(?:\.\d+)?)(?=\]| \(|$)", raw)
+    return match[1] if match else None
+
+
+def join_key(name):
+    return name.lower().replace(" ", "-").replace(".", "-")
+
+
+def combine(fragments):
+    """Resolve display names only against documented Claude API IDs."""
+    ids = {}
+    catalog = {r["model_id"] for r in fragments if r.get("catalog")}
+    effort = next((r for r in fragments if "effort_levels" in r), None)
+    for row in fragments:
+        if "api_id" in row:
+            mid, proof = row["api_id"]
+            key = re.sub(r"-\d{8}$", "", mid)
+            ids.setdefault(key, {})[mid] = proof
+    for row in fragments:
+        key = row["model_id"]
+        if row.get("by_name") and key in catalog:
+            if len(ids.get(key, {})) != 1:
+                raise ValueError(f"Missing or ambiguous Claude API ID for {key}")
+            mid, proof = next(iter(ids[key].items()))
+            row["model_id"] = mid
+            row["proof"]["model_id"] = proof
+            if effort and "effort_default" in row:
+                default, proof = row["effort_default"]
+                version = tuple(map(int, key.split("-")[2:]))
+                levels = list(effort["effort_levels"])
+                if version < (4, 7):
+                    levels.remove("xhigh")
+                if version < (4, 6):
+                    levels.remove("max")
+                if default in levels:
+                    put(
+                        row,
+                        "reasoning",
+                        {
+                            "supported": True,
+                            "control": "effort",
+                            "levels": levels,
+                            "default": default,
+                            "raw": effort["rule"]["excerpt"],
+                        },
+                        effort["rule"],
+                    )
+                    row["reasoning_default"] = default, proof
+
+
 def models(doc):
     for cells, line in markdown_tables(doc.text):
+        if "capabilities: context window" in cells:
+            name = catalog_name(cells.get("model", ""))
+            if not name:
+                continue
+            mid = join_key(name)
+            row = fragment(mid)
+            row.update(catalog=True, by_name=True)
+            proof = doc.evidence(line, f"All models / {name}")
+            put(row, "display_name", name, proof)
+            put(row, "category", "text", proof)
+            state = next(
+                (s for s in ("retired", "deprecated") if s in line.lower()), "ga"
+            )
+            put(row, "lifecycle", state, proof)
+            for field, key in (
+                ("context window", "context_window"),
+                ("max output", "max_output_tokens"),
+            ):
+                raw = cells.get("capabilities: " + field, "")
+                if number := re.match(r"([\d,]+[KM]?) tokens\b", raw):
+                    put(row, key, tokens(number[1]), proof)
+            link = re.search(DETAIL_LINK, cells["model"])
+            if link and "claude-" + link[1] == mid:
+                row["links"] = [("detail", link[1])]
+            yield row
+            continue
         mid = model_id(cells)
         name = cells.get("model") or cells.get("model name")
         if not mid or not name:
@@ -102,10 +180,13 @@ def detail(doc):
     lines = list(markdown_tables(doc.text))
     fields = {
         label(
-            cells.get("specification")
-            or cells.get("field")
-            or cells.get("property")
-            or ""
+            readable_name(
+                cells.get("specification")
+                or cells.get("feature")
+                or cells.get("field")
+                or cells.get("property")
+                or ""
+            )
         ): (cells.get("value") or cells.get("limit") or "", line)
         for cells, line in lines
     }
@@ -117,9 +198,52 @@ def detail(doc):
             if key in {"model id", "api model id"}
         ),
     )
+    platform = {
+        cells["platform"]: (cells["model id"].strip("`"), line)
+        for cells, line in lines
+        if "platform" in cells and "model id" in cells
+    }
     for mid in doc.model_ids:
         row = fragment(mid, 2)
-        if declared != [mid]:
+        if "Claude API" in platform:
+            api, line = platform["Claude API"]
+            if not re.fullmatch(re.escape(mid) + r"(?:-\d{8})?", api):
+                row["problem"] = "Detail does not declare the requested API model ID"
+                yield row
+                continue
+            row["by_name"] = True
+            row["api_id"] = api, doc.evidence(line, f"{api} / Claude API")
+            if (
+                "context window" in fields
+                and "max output" in fields
+                and "max input" not in fields
+            ):
+                row["unpublished"] = ["max_input_tokens"]
+            if "default effort" in fields:
+                default, line = fields["default effort"]
+                row["effort_default"] = (
+                    default.strip("`"),
+                    doc.evidence(line, f"{api} / default effort"),
+                )
+            if "thinking" in fields:
+                mode, line = fields["thinking"]
+                proof = doc.evidence(line, f"{api} / thinking")
+                row["reasoning_always_on"] = "always on" in label(mode), proof
+                if (
+                    fields.get("default effort", ("",))[0] == "Not supported"
+                    and mode == "Extended"
+                ):
+                    put(
+                        row,
+                        "reasoning",
+                        {"supported": True, "control": "budget_tokens", "raw": mode},
+                        proof,
+                    )
+            if "Claude API alias" in platform:
+                alias, line = platform["Claude API alias"]
+                if alias != api and re.fullmatch(MODEL, alias):
+                    put(row, "aliases", [alias], doc.evidence(line, f"{api} / alias"))
+        elif declared != [mid]:
             row["problem"] = "Detail does not declare the requested API model ID"
             yield row
             continue
@@ -155,6 +279,22 @@ def detail(doc):
                     else "max_output_tokens"
                 )
                 value = tokens(numbers[0])
+                if key == "max output (batch api, beta)":
+                    row.setdefault("limit_modes", {}).setdefault(name, {})[
+                        "batch_beta"
+                    ] = {
+                        "value": value["value"],
+                        "evidence": proof,
+                    }
+                    continue
+                if key == "max output" and "max output (batch api, beta)" in fields:
+                    row["max_output_default"] = value["value"], proof
+                    row.setdefault("limit_modes", {}).setdefault(name, {})[
+                        "synchronous"
+                    ] = {
+                        "value": value["value"],
+                        "evidence": proof,
+                    }
                 if (
                     name == "max_output_tokens"
                     and len(numbers) == 2
@@ -190,6 +330,11 @@ def rate(doc, mid, line, key, amount, component, condition, unit):
 
 def pricing(doc):
     components = {
+        "base input tokens": ("input", {}),
+        "output tokens": ("output", {}),
+        "cache hits and refreshes": ("cache_read", {}),
+        "5m cache writes": ("cache_write", {"cache_ttl": "5m"}),
+        "1h cache writes": ("cache_write", {"cache_ttl": "1h"}),
         "base input": ("input", {}),
         "input": ("input", {}),
         "output": ("output", {}),
@@ -199,14 +344,30 @@ def pricing(doc):
         "1h cache write": ("cache_write", {"cache_ttl": "1h"}),
     }
     for cells, line in markdown_tables(doc.text):
-        mid = model_id(cells)
+        name = catalog_name(cells.get("model", ""))
+        if name and "base input tokens" not in cells:
+            continue
+        mid = join_key(name) if name else model_id(cells)
         if not mid:
             continue
         row = fragment(mid)
+        if name:
+            row["by_name"] = True
+            tier = re.search(
+                r"for prompts (up to|over) ([\d,]+) tokens", cells["model"]
+            )
+            if "for prompts" in cells["model"] and not tier:
+                continue
+            if tier:
+                cells["prompt tokens"] = ("<=" if tier[1] == "up to" else ">") + tier[2]
         row["prices"] = []
         limits = r"(<=|≤|>)\s*([\d,]+)\s*(k)?"
         for key, (component, extra) in components.items():
             raw = cells.get(key, "")
+            if name and not re.fullmatch(
+                r"\$\d+(?:\.\d+)? / MTok(?:<sup>\d+</sup>)?", raw
+            ):
+                continue
             amounts = list(re.finditer(r"\$([\d.]+)", raw))
             steps = list(re.finditer(limits, raw, re.IGNORECASE))
             if not steps and len(amounts) == 1:
@@ -291,11 +452,15 @@ def versions(doc):
 
 def deprecations(doc):
     for cells, line in markdown_tables(doc.text):
-        if not (mid := model_id(cells)):
+        api = cells.get("api model name") or cells.get("deprecated model")
+        mid = api.strip("`") if api else model_id(cells)
+        if not mid or not re.fullmatch(MODEL, mid):
             continue
         row = fragment(mid, 5)
         proof = doc.evidence(line, f"Deprecations / {mid}")
-        status = label(cells.get("status", ""))
+        if "api model name" in cells:
+            row["api_id"] = mid, proof
+        status = label(cells.get("status") or cells.get("current state", ""))
         if status in {"retired", "deprecated"}:
             put(row, "lifecycle", status, proof)
         data = {}
@@ -321,7 +486,22 @@ def deprecations(doc):
 
 
 def reasoning(doc):
-    for cells, line in markdown_tables(doc.text):
+    tables = list(markdown_tables(doc.text))
+    available = {cells.get("level", "").strip("`") for cells, _ in tables}
+    levels = ["low", "medium", "high", "xhigh", "max"]
+    for line in doc.text.splitlines():
+        if (
+            line.startswith("Claude 4.7 and later models support both levels.")
+            and "Claude Opus 4.6" in line
+            and "Claude Sonnet 4.6" in line
+            and set(levels) <= available
+        ):
+            row = fragment("effort")
+            row["effort_levels"] = levels
+            row["rule"] = doc.evidence(line, "Models that support max and xhigh")
+            yield row
+            break
+    for cells, line in tables:
         mid = model_id(cells)
         if not mid:
             continue
