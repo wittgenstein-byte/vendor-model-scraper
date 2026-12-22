@@ -28,7 +28,9 @@ from web.app import create_app
 
 
 def test_scope():
-    assert set(vendors()) == {"google", "openai"}
+    assert set(vendors()) == {
+        "google", "openai", "anthropic", "deepseek", "perplexity", "xai"
+    }
     for p in (ROOT / "tests/fixtures/google").glob("*.body"):
         assert not SECRET.search(p.read_bytes())
     assert robots_allow(
@@ -271,6 +273,17 @@ def test_dashboard_manual_run_lock(tmp_path, monkeypatch):
         assert finished.wait(2)
 
 
+def test_disabled_configs_stay_out_of_default_registry(tmp_path):
+    configs = vendors()
+    disabled = {"anthropic", "deepseek", "perplexity", "xai"}
+    for slug, cfg in configs.items():
+        (tmp_path / f"{slug}.yaml").write_text(
+            yaml.safe_dump({**cfg, "enabled": slug not in disabled}), encoding="utf-8"
+        )
+    assert set(vendors(tmp_path)) == {"google", "openai"}
+    assert set(vendors(tmp_path, include_disabled=True)) == set(configs)
+
+
 def test_isolation_and_extensibility(tmp_path, monkeypatch):
     url = "https://docs.example-ai.invalid/reference.txt"
     fake = {
@@ -343,12 +356,12 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
         adapters, "__path__", [str(sandbox / "adapters"), *adapters.__path__]
     )
     cfgs = vendors(sandbox / "vendors") | vendors()
-    assert set(cfgs) == {"example-ai", "google", "openai"}
+    assert set(cfgs) == {"example-ai", *vendors()}
 
     def factory(config, root, record):
         folder = sandbox / "tests/fixtures" / config["vendor"]
         return Replay(
-            folder if folder.exists() else ROOT / "tests/fixtures/google", root, record
+            folder if folder.exists() else ROOT / "tests/fixtures" / config["vendor"], root, record
         )
 
     run(tmp_path, configs=cfgs, factory=factory)
@@ -370,7 +383,7 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
 
     result = run(tmp_path, configs=cfgs, factory=failure)
     assert result["example-ai"]["status"] == "source_unavailable"
-    assert result["google"]["status"] == "success"
+    assert all(result[slug]["status"] == "success" for slug in vendors())
 
     async def check_catalog():
         app = create_app(tmp_path, configs=cfgs, schedule=False)

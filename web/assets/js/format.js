@@ -130,9 +130,14 @@ export function detailHash(model) {
   return "#detail/" + encodeURIComponent(refKey(model));
 }
 
-export function detailsLink(model, { labelText = "รายละเอียด" } = {}) {
-  const name = model?.display_name || model?.model_id || "";
-  return `<a class="detail" href="${detailHash(model)}" aria-label="${esc(`รายละเอียดในระบบของ ${name}`)}">${esc(labelText)}</a>`;
+function actionLink(cls, symbol, href, label, tip = label, newTab = true) {
+  const attrs = newTab ? ' target="_blank" rel="noopener noreferrer"' : "";
+  return `<a class="model-action ${cls}" href="${esc(href)}" aria-label="${esc(label)}" data-tip="${esc(tip)}"${attrs}>${icon(symbol, { size: 15 })}</a>`;
+}
+
+function detailsLink(model) {
+  const label = `ดูรายละเอียด ${model.model_id} ในระบบ`;
+  return actionLink("detail", "table-2", detailHash(model), label, label, false);
 }
 
 const UNSAFE_PAGE_CHARS = /[\s\\\x00-\x1f\x7f]/;
@@ -216,23 +221,29 @@ export function resolveModelPage(modelPage, allowedDomains = []) {
   };
 }
 
-export function resolveCatalogPage(catalogPageUrl, allowedDomains = []) {
-  const url = validateOfficialHtmlUrl(catalogPageUrl, allowedDomains, {
-    allowFragment: false,
-    requireFragment: false,
-  });
-  return url ? url.href : null;
-}
+function modelDestination(model, domains) {
+  const page = resolveModelPage(model.model_page, domains);
+  if (page) {
+    const what = page.kind === "section" ? "หัวข้อเฉพาะรุ่น" : "หน้าโมเดล";
+    const label = `เปิด${what} ${model.model_id} บน ${page.host} ในแท็บใหม่`;
+    return actionLink("model-page", "external-link", page.href, label, label + "\n" + page.href);
+  }
 
-export function sameEvidence(a, b) {
-  if (!a || !b) return false;
-  return (
-    a.source_url === b.source_url &&
-    a.raw_sha256 === b.raw_sha256 &&
-    (a.anchor || "") === (b.anchor || "") &&
-    (a.excerpt || "") === (b.excerpt || "") &&
-    (a.locator || "") === (b.locator || "")
-  );
+  // A shared index is a separate action, never a substitute model page.
+  const index = model.model_index;
+  if (model.model_page || !index || !["model_id", "display_name"].includes(index.field)) return "";
+  const proof = model.provenance?.model_id;
+  const term = model[index.field];
+  if (typeof term !== "string" || !term || !proof?.excerpt?.includes?.(term)) return "";
+  const base = index.url;
+  if (typeof base !== "string" || proof.source_url !== base + ".md") return "";
+  if (!/^https:\/\/[a-z0-9.-]+\/(?:[\w-]+\/)*[\w-]+$/.test(base)) return "";
+  if (!URL.canParse(base)) return "";
+  const url = new URL(base);
+  if (!domains.includes(url.hostname)) return "";
+  const label = `ค้นหา ${term} ในเอกสารรวมของ ${url.hostname} ในแท็บใหม่`;
+  const href = base + "#:~:text=" + encodeURIComponent(term);
+  return actionLink("model-index", "search", href, label, label + "\n" + base);
 }
 
 function buildEvidenceAnchor(evidence, allowedDomains) {
@@ -273,58 +284,51 @@ function renderRawLink(evidence) {
   return `<a class="raw" title="ดูต้นฉบับที่บันทึกไว้" aria-label="ดูต้นฉบับที่บันทึกไว้" href="/raw/${encodeURIComponent(evidence.raw_sha256)}" target="_blank" rel="noopener noreferrer">${icon("file-text", { size: 13 })}</a>`;
 }
 
-export function renderEvidenceAction(evidence, allowedDomains = [], { labelText = "หลักฐาน", subject = "" } = {}) {
+export function renderEvidenceAction(
+  evidence, allowedDomains = [],
+  { labelText = "หลักฐาน", subject = "" } = {},
+) {
   const checked = buildEvidenceAnchor(evidence, allowedDomains);
   if (checked.state === "missing") return "";
   if (checked.state === "invalid") return muted("parse_failed");
-  const tip = evidenceTooltip(checked.url, evidence);
-  const aria = subject ? `${labelText}ของ ${subject} · เปิดในแท็บใหม่` : `${labelText} · เปิดในแท็บใหม่`;
-  return (
-    `<a class="ref ref-action" data-tip="${esc(tip)}" aria-label="${esc(aria)}" href="${esc(checked.url.href)}" target="_blank" rel="noopener noreferrer">${esc(labelText)}</a>` +
-    renderRawLink(evidence)
-  );
-}
-
-export function renderModelPageText(text, model, allowedDomains = [], { className = "", codeWrap = false } = {}) {
-  const display = text == null ? "" : String(text);
-  const inner = codeWrap ? `<code>${esc(display)}</code>` : esc(display);
-  const page = resolveModelPage(model?.model_page, allowedDomains);
-  if (!page) {
-    return `<span class="model-plain${className ? " " + esc(className) : ""}">${inner}</span>`;
-  }
-  const destLabel = page.kind === "section" ? "เปิดหัวข้อเฉพาะรุ่น" : "เปิดหน้าโมเดล";
-  const tip = `${destLabel}บนเว็บทางการ (${page.host}) ในแท็บใหม่\n${page.href}`;
-  const aria = `${display} · ${destLabel}บนเว็บทางการในแท็บใหม่`;
-  return (
-    `<a class="model-page${className ? " " + esc(className) : ""}" data-tip="${esc(tip)}" aria-label="${esc(aria)}" href="${esc(page.href)}" target="_blank" rel="noopener noreferrer">` +
-    `${inner}<span class="ext-mark" aria-hidden="true">↗</span></a>`
-  );
+  const label = `${labelText}ของ ${subject} · เปิดในแท็บใหม่`;
+  const tip = label + "\n" + evidenceTooltip(checked.url, evidence);
+  const ref = actionLink("ref ref-action", "shield-check", checked.url.href, label, tip);
+  const raw = evidence.raw_sha256
+    ? actionLink("raw", "file-text", "/raw/" + encodeURIComponent(evidence.raw_sha256),
+        `ดูต้นฉบับที่บันทึกไว้ · ${label}`)
+    : "";
+  return ref + raw;
 }
 
 export function renderModelIdentity(
   model,
   fieldKey,
   allowedDomains = [],
-  { includeDetail = false, detailLabel = "รายละเอียด", showMissingNote = true, catalogPage = null, codeWrap = false } = {},
+  { includeDetail = false, codeWrap = false, showName = false, display,
+    evidence = model.provenance?.[fieldKey], proofLabel = "หลักฐาน" } = {},
 ) {
-  const value = model?.[fieldKey] ?? model?.model_id ?? "";
-  const primary = renderModelPageText(value, model, allowedDomains, { codeWrap });
-  const hasPage = Boolean(resolveModelPage(model?.model_page, allowedDomains));
-  const ev = model?.provenance?.[fieldKey];
-  const actions = [];
-  if (includeDetail) actions.push(detailsLink(model, { labelText: detailLabel }));
-  const evHtml = renderEvidenceAction(ev, allowedDomains, { labelText: "หลักฐาน", subject: String(value) });
-  if (evHtml) actions.push(evHtml);
-  if (!hasPage && showMissingNote) {
-    actions.push('<span class="no-model-page">ยังไม่พบหน้าเฉพาะรุ่น</span>');
-    const safeCatalog = resolveCatalogPage(catalogPage, allowedDomains);
-    if (safeCatalog) {
-      actions.push(
-        `<a class="catalog-page" href="${esc(safeCatalog)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(`รายการรุ่นของผู้ให้บริการ · เปิดในแท็บใหม่`)}">รายการรุ่นของผู้ให้บริการ<span class="ext-mark" aria-hidden="true">↗</span></a>`,
-      );
-    }
-  }
-  return `<span class="identity-cell">${primary}${actions.length ? `<span class="identity-actions">${actions.join("")}</span>` : ""}</span>`;
+  const value = display ?? model[fieldKey] ?? model.model_id ?? "";
+  const name = model.display_name || model.model_id;
+  const text = codeWrap ? `<code>${esc(value)}</code>` : esc(value);
+  const copy = showName
+    ? `<span class="overview-model">${esc(name)}</span><small class="overview-note">${text}</small>`
+    : text;
+  const actions = [
+    modelDestination(model, allowedDomains),
+    includeDetail ? detailsLink(model) : "",
+    renderEvidenceAction(evidence, allowedDomains, {
+      labelText: proofLabel, subject: String(value),
+    }),
+  ].join("");
+  return `<span class="identity-cell"><span class="model-plain">${copy}</span>` +
+    (actions ? `<span class="identity-actions">${actions}</span>` : "") + "</span>";
+}
+
+export function renderReplacement(id, target, evidence, domains) {
+  return renderModelIdentity(target || { model_id: id }, "model_id", domains, {
+    includeDetail: Boolean(target), evidence: evidence || null, proofLabel: "หลักฐานประกาศ",
+  });
 }
 
 export function explainValidation(messages) {

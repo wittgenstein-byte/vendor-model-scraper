@@ -1,6 +1,5 @@
 import { DATE_FIELDS } from "../constants.js";
 import {
-  detailsLink,
   esc,
   formatComponent,
   formatConditionHtml,
@@ -20,8 +19,7 @@ import {
   renderEvidenceAction,
   renderEvidenceLink,
   renderModelIdentity,
-  renderModelPageText,
-  resolveModelPage,
+  renderReplacement,
   tag,
   txt,
 } from "../format.js";
@@ -85,23 +83,7 @@ export function deprecationCell(field, value, evidence, allowedDomains, ctx = nu
       const target = ctx?.vendor && ctx?.modelsByKey
         ? ctx.modelsByKey.get(refKey({ vendor: ctx.vendor, model_id: id }))
         : null;
-      if (target) {
-        const actions = [];
-        if (!resolveModelPage(target.model_page, allowedDomains)) {
-          actions.push('<span class="no-model-page">ยังไม่พบหน้าเฉพาะรุ่น</span>');
-        }
-        actions.push(detailsLink(target));
-        const proofHtml = renderEvidenceAction(annProof, allowedDomains, {
-          labelText: "หลักฐานประกาศ",
-          subject: id,
-        });
-        if (proofHtml) actions.push(proofHtml);
-        return (
-          `<span class="identity-cell">${renderModelPageText(id, target, allowedDomains)}` +
-          `<span class="identity-actions">${actions.join("")}</span></span>`
-        );
-      }
-      return renderEvidenceLink(id, annProof, allowedDomains);
+      return renderReplacement(id, target, annProof, allowedDomains);
     });
     return {
       ...cell(values.join(", "), null, null, refs.join("<br>")),
@@ -166,7 +148,7 @@ export function fieldCell(model, key, allowedDomains) {
       v,
       e,
       v,
-      () => renderModelIdentity(model, key, allowedDomains, { includeDetail: false, showMissingNote: true }),
+      () => renderModelIdentity(model, key, allowedDomains),
     );
   }
   if (key === "lifecycle") return cell(v, e, label(v || "unknown"));

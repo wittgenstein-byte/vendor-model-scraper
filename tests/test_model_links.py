@@ -109,7 +109,7 @@ def test_all_six_vendors_offline_fixture_resolution(tmp_path):
     }
     assert by_key[("anthropic", "claude-sonnet-4-20250514")]["model_page"] is None
 
-    # xAI: only explicitly linked text/image/video pages
+    # xAI: prefer source links and support the individually verified HTML pages.
     assert by_key[("xai", "grok-4.7")]["model_page"] == {
         "url": "https://docs.grok.com/developers/models/grok-4.7",
         "kind": "page",
@@ -125,8 +125,10 @@ def test_all_six_vendors_offline_fixture_resolution(tmp_path):
         "kind": "page",
         "basis": "catalog_link",
     }
-    for missing_mid in ("grok-4.6", "grok-4.5", "grok-4.20-0309-reasoning", "grok-imagine-image"):
-        assert by_key[("xai", missing_mid)]["model_page"] is None
+    for (vendor, mid), model in by_key.items():
+        if vendor == "xai":
+            assert model["model_page"]["url"] == f"https://docs.grok.com/developers/models/{mid}"
+            assert model["model_index"] is None
 
     # Perplexity: slash IDs and external vendor links never substituted
     assert by_key[("perplexity", "openai/gpt-5.5")]["model_page"] is None
@@ -136,6 +138,35 @@ def test_all_six_vendors_offline_fixture_resolution(tmp_path):
     # DeepSeek: shared pricing table yields no per-model page
     assert by_key[("deepseek", "deepseek-flash")]["model_page"] is None
     assert by_key[("deepseek", "deepseek-v4-pro")]["model_page"] is None
+    for (vendor, mid), model in by_key.items():
+        if vendor in ("perplexity", "deepseek"):
+            index = model["model_index"]
+            assert index["field"] == "model_id", mid
+            assert index["url"] + ".md" == model["provenance"]["model_id"]["source_url"]
+            assert not allowed(index["url"], cfgs[vendor])
+
+
+def test_model_index_rejects_unrelated_ids_domains_and_suppressed_links():
+    cfg = vendors()["deepseek"]
+    url = "https://api-docs.deepseek.com/quick_start/pricing"
+    proof = {"source_url": url + ".md", "excerpt": "| deepseek-flash |"}
+    model = {"model_id": "deepseek-flash", "provenance": {"model_id": proof}}
+    assert links_mod.model_index(cfg, model) == {"url": url, "field": "model_id"}
+    for suppressed in [url, "deepseek-flash"]:
+        assert links_mod.model_index({**cfg, "suppressed_model_pages": [suppressed]}, model) is None
+    assert links_mod.model_index(cfg, {**model, "model_id": "deepseek"}) is None
+    proof["source_url"] = "https://example.invalid/quick_start/pricing.md"
+    assert links_mod.model_index(cfg, model) is None
+
+
+def test_xai_unverified_ids_do_not_get_guessed_paths(tmp_path):
+    cfg = vendors()["xai"]
+    models = {mid: {"model_id": mid} for mid in ("grok-4.6", "grok-unknown")}
+    pages = resolve_vendor_links(tmp_path, cfg, models, [])
+    assert pages["grok-4.6"]["basis"] == "verified_html"
+    assert pages["grok-unknown"] is None
+    blocked = {**cfg, "suppressed_model_pages": [pages["grok-4.6"]["url"]]}
+    assert resolve_vendor_links(tmp_path, blocked, models, [])["grok-4.6"] is None
 
 
 def test_google_section_anchor_and_missing_anchor_guard(tmp_path):

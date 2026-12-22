@@ -1188,6 +1188,21 @@ def needed_raw_shas(models, sources):
     return shas
 
 
+# The official HTML pages below list these exact model IDs even though the
+# Markdown catalog currently renders the corresponding rows as plain text.
+_VERIFIED_HTML_IDS = frozenset({
+    "grok-4.3",
+    "grok-4.5",
+    "grok-4.6",
+    "grok-4.20-0309-non-reasoning",
+    "grok-4.20-0309-reasoning",
+    "grok-4.20-multi-agent-0309",
+    "grok-imagine-image",
+    "grok-imagine-video",
+    "grok-imagine-video-1.5-lite",
+})
+
+
 def resolve_model_pages(models, sources, raw_docs):
     result = {}
     for mid, model in models.items():
@@ -1211,6 +1226,12 @@ def resolve_model_pages(models, sources, raw_docs):
                         "base_url": url,
                     }
                 )
+        if not candidates and mid in _VERIFIED_HTML_IDS:
+            candidates.append({
+                "url": f"https://docs.grok.com/developers/models/{mid}",
+                "kind": "page",
+                "basis": "verified_html",
+            })
         result[mid] = {
             "candidates": candidates,
             "reason": "" if candidates else "no_model_page",

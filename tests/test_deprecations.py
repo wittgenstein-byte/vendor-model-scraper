@@ -268,10 +268,14 @@ def test_dashboard_deprecation_links(tmp_path, run_notice):
             .split("#")[0]
             .endswith("/changelog.md")
         )
-        assert replacements.locator("a.ref").all_inner_texts() == [
+        assert replacements.locator(".model-plain").all_inner_texts() == [
             "gemini-5-flash",
             "gemini-5-pro",
         ]
+        for mid in ("gemini-5-flash", "gemini-5-pro"):
+            link = replacements.locator(f'a.ref[aria-label*="{mid}"]')
+            assert link.locator("svg").count() == 1
+            assert link.get_attribute("href").split("#")[0].endswith("/deprecations")
         assert replacements.locator("a.raw").count() == 2
         for raw in (earliest, confirmed, replacements):
             for href in raw.locator("a.raw").evaluate_all(

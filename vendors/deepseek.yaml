@@ -23,6 +23,7 @@ sources:
     url: https://api-docs.deepseek.com/updates.md
     method: http_markdown
     provides: [aliases, lifecycle]
+model_index: {source: pricing}
 model_pages:
   - url: https://api-docs.deepseek.com/models/{slug}
     fragment: true

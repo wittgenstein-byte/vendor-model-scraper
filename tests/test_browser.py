@@ -130,7 +130,10 @@ def test_local_ui(tmp_path):
                     timeout=5000,
                 )
                 assert page.locator('a.ref:not([target="_blank"])').count() == 0
-                assert page.locator("a.ref").count() > 0
+                if tab == "home":
+                    assert page.locator(".overview-table a.ref, .overview-table a.raw").count() == 0
+                else:
+                    assert page.locator("a.ref").count() > 0
                 if tab == "models":
                     page.fill("#query", "carbon")
                     assert page.locator("tbody tr").count() == 2
@@ -267,6 +270,9 @@ def test_frontend_fault_isolation(tmp_path):
             assert google_carbon.locator('a.model-page[href^="https://aistudio.google.com/docs/models/"]').count() >= 1
             assert pplx_carbon.locator('a.model-page[href*="aistudio.google.com"]').count() == 0
             assert pplx_carbon.locator("a.model-page").count() == 0
+            assert pplx_carbon.locator("a.model-index").first.get_attribute("href") == (
+                "https://docs.perplexity.ai/docs/agent-api/models#:~:text=google%2Fgemini-4-carbon"
+            )
 
             # 4. Refresh button recovers cleanly when POST /run fails on the network.
             page.route("**/run*", lambda route: route.abort())
@@ -364,7 +370,8 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             home_text = page.locator(".overview-table").inner_text()
             assert "[object Object]" not in home_text
             assert page.locator('a.ref:not([target="_blank"])').count() == 0
-            assert page.locator("a.ref").count() > 0
+            assert page.locator(".overview-table a.detail").count() > 0
+            assert page.locator(".overview-table a.ref, .overview-table a.raw").count() == 0
             assert page.evaluate(
                 "() => document.documentElement.scrollWidth <= window.innerWidth"
             )
@@ -981,9 +988,33 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
                 assert page.locator('a.model-page:not([rel*="noopener"])').count() == 0
             assert external_hits == [], f"Unexpected outbound requests before click: {external_hits}"
 
-            # 1. D-01: distinct provenance on display_name vs model_id, section anchor popup, keyboard Enter, back button.
+            # D-01 shows only the vendor and local detail actions.
             page.goto(f"{base}/#home")
             page.wait_for_selector(".overview-table", timeout=7000)
+            page.locator("#query").fill("gpt-4.1")
+            official = "https://developers.openai.com/api/docs/models/gpt-4.1"
+            link = page.locator(f'.overview-table a.model-page[href="{official}"]')
+            link.wait_for()
+            row = link.locator("xpath=ancestor::td")
+            assert "GPT-4.1" in row.inner_text() and "gpt-4.1" in row.inner_text()
+            assert row.locator("a.model-page").count() == 1
+            assert row.locator("a.detail").count() == 1
+            assert row.locator("a").count() == 2
+            for button in row.locator("a").all():
+                assert not button.inner_text().strip()
+                assert button.locator("svg").count() == 1
+                assert button.get_attribute("aria-label")
+                assert button.get_attribute("data-tip")
+            link.hover()
+            assert official in page.locator("#tooltip").inner_text()
+            with context.expect_page() as opened:
+                link.locator("svg").click()
+            tab = opened.value
+            tab.wait_for_load_state("domcontentloaded")
+            assert tab.url == official
+            tab.close()
+            assert page.url.endswith("#home")
+            page.locator("#query").fill("")
             page.evaluate("""() => {
                 const m = db.models.find(item => item.vendor === "google" && item.model_id === "gemini-3-flash-preview");
                 m.provenance.display_name = { ...m.provenance.display_name, locator: "Catalog Name Cell" };
@@ -1028,17 +1059,17 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             for i in range(6):
                 unsafe_row = page.locator(".overview-table tbody tr").filter(has_text=f"unsafe-{i}").first
                 assert unsafe_row.locator("a.model-page").count() == 0
-                assert "ยังไม่พบหน้าเฉพาะรุ่น" in unsafe_row.inner_text()
+                assert unsafe_row.locator("a.model-index").count() == 0
+                assert "ยังไม่พบหน้าเฉพาะรุ่น" not in unsafe_row.inner_text()
 
-            # Distinct evidence links on D-01
+            # Keep evidence on D-03 even when the name and ID have distinct sources.
             flash_row = page.locator(".overview-table tbody tr").filter(has_text="gemini-3-flash-preview").first
-            assert flash_row.locator("a.ref-action", has_text="หลักฐานชื่อ").count() == 1
-            assert flash_row.locator("a.ref-action", has_text="หลักฐาน ID").count() == 1
-            assert flash_row.locator("a.raw").count() >= 2
+            assert flash_row.locator("a.ref, a.raw").count() == 0
+            assert flash_row.locator("td:last-child a").count() == 2
             assert flash_row.locator('a.model-page[href="https://aistudio.google.com/docs/models/gemini-omni-flash"]').count() == 1
-            assert flash_row.locator("a.ref-action", has_text="หลักฐานประกาศ").count() == 1
+            assert flash_row.locator("td:last-child a.detail").count() == 1
 
-            # Click Name & ID on D-01 section link -> opens new tab with full #anchor, keeps original tab on #home
+            # The single icon opens the section with its full #anchor.
             ct_row = page.locator(".overview-table tbody tr").filter(has_text="gemini-3.1-pro-preview-customtools").first
             expected_ct = "https://aistudio.google.com/docs/models/gemini-3.1-pro-preview#gemini-31-pro-preview-customtools"
             with context.expect_page() as pop_info:
@@ -1049,9 +1080,12 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             pop.close()
             assert page.url.endswith("#home")
 
-            # Keyboard Enter on ID model-page link
+            # Keyboard Enter on the same model action
+            ct_link = ct_row.locator("td:first-child a.model-page")
+            ct_row.locator("td:first-child a.detail").focus()
+            ct_link.focus()
+            assert expected_ct in page.locator("#tooltip").inner_text()
             with context.expect_page() as pop_info:
-                ct_row.locator("a.model-page").nth(1).focus()
                 page.keyboard.press("Enter")
             pop = pop_info.value
             pop.wait_for_load_state("domcontentloaded")
@@ -1067,6 +1101,9 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             page.locator('input[data-col="display_name"]').uncheck()
             omni_row = page.locator("tbody tr").filter(has_text="gemini-omni-1.2-flash").first
             assert omni_row.locator("a.detail").is_visible()
+            assert omni_row.locator("td.pin a.model-action").evaluate_all(
+                "(buttons) => buttons.length === 4 && new Set(buttons.map(b => b.offsetTop)).size === 1"
+            )
             # Clicking raw icon inside link must NOT navigate to D-03
             with context.expect_page() as pop_info:
                 omni_row.locator("a.raw svg").first.click()
@@ -1089,6 +1126,9 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             assert "#detail/google%2Fgemini-omni-1.2-flash" in page.url
             assert page.locator('#title a.model-page[href="https://aistudio.google.com/docs/models/gemini-omni-flash"]').count() == 1
             assert page.locator('.model-meta-ribbon a.model-page[href="https://aistudio.google.com/docs/models/gemini-omni-flash"]').count() == 1
+            for area in ("#title", ".model-meta-ribbon"):
+                assert page.locator(f"{area} a.ref-action").count() == 1
+                assert page.locator(f"{area} a.raw").count() == 1
             page.locator('#eyebrow a[href="#models"]').click()
             page.wait_for_selector("table.data-table", timeout=5000)
             assert page.locator('select[data-filter="vendor"]').input_value() == "google"
@@ -1107,13 +1147,16 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
                     assert "<" not in row["model_id"] and "<" not in row["display_name"]
                 assert row["source_url"] and row["fetched_at"]
 
-            # 3. D-03 on a model without page (DeepSeek): no ↗, shows missing note, no catalog link (pricing-only)
+            # 3. D-03: DeepSeek exposes a shared table, not a standalone page.
             page.goto(f"{base}/#detail/deepseek%2Fdeepseek-v4-pro")
             page.wait_for_selector(".model-meta-ribbon", timeout=5000)
             assert page.locator("#title a.model-page").count() == 0
             assert page.locator(".model-meta-ribbon a.model-page").count() == 0
             assert page.locator("#title a.catalog-page").count() == 0
-            assert "ยังไม่พบหน้าเฉพาะรุ่น" in page.locator("#title").inner_text()
+            assert "ยังไม่พบหน้าเฉพาะรุ่น" not in page.locator("#title").inner_text()
+            assert page.locator("#title a.model-index").get_attribute("href") == (
+                "https://api-docs.deepseek.com/quick_start/pricing#:~:text=deepseek-v4-pro"
+            )
             assert page.locator("#title a.ref-action").count() == 1
             assert page.locator("#title a.raw").count() == 1
 
@@ -1121,7 +1164,9 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             page.goto(f"{base}/#detail/perplexity%2Fopenai%2Fgpt-5.5")
             page.wait_for_selector(".model-meta-ribbon", timeout=5000)
             assert page.locator("#title a.model-page").count() == 0
-            assert page.locator('#title a.catalog-page[href="https://docs.perplexity.ai/docs/agent-api/models"]').count() == 1
+            assert page.locator("#title a.model-index").get_attribute("href") == (
+                "https://docs.perplexity.ai/docs/agent-api/models#:~:text=openai%2Fgpt-5.5"
+            )
 
             # 5. D-04 comparison headers (no links nested inside remove buttons) & D-05 removed model
             page.goto(f"{base}/#events")

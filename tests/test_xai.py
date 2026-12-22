@@ -33,10 +33,9 @@ def enabled_xai_config():
     return {"xai": {**cfg, "enabled": True}}
 
 
-def test_xai_disabled_by_default_pure_and_secret_free():
-    assert "xai" not in vendors()
-    cfg = vendors(include_disabled=True)["xai"]
-    assert cfg["enabled"] is False
+def test_xai_config_pure_and_secret_free():
+    cfg = vendors()["xai"]
+    assert cfg["enabled"] is True
     assert cfg["official_domains"] == ["docs.grok.com"]
     assert cfg["pricing_scope"] == {
         "tier": "standard",

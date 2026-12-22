@@ -16,7 +16,6 @@ import {
   refKey,
   renderEvidenceLink,
   renderModelIdentity,
-  resolveCatalogPage,
   tag,
 } from "../format.js";
 import { resolveReferenceDay } from "../schema.js";
@@ -43,8 +42,6 @@ function renderMetaRibbon(model, ctx) {
   return (
     `<div class="model-meta-ribbon" aria-label="สรุปข้อมูลรุ่น">` +
     renderModelIdentity(model, "model_id", allowed, {
-      includeDetail: false,
-      showMissingNote: true,
       codeWrap: true,
     }) +
     `<span>${esc(ctx.vendorName(model.vendor))}</span>` +
@@ -75,12 +72,7 @@ export function renderDetailView(state, ctx) {
     };
   }
   const allowed = ctx.domainsOf(m.vendor);
-  const catalogPage = ctx.catalogPageOf ? resolveCatalogPage(ctx.catalogPageOf(m.vendor), allowed) : null;
-  const titleHtml = renderModelIdentity(m, "display_name", allowed, {
-    includeDetail: false,
-    showMissingNote: true,
-    catalogPage,
-  });
+  const titleHtml = renderModelIdentity(m, "display_name", allowed);
   const ribbonHtml = renderMetaRibbon(m, ctx);
 
   const specsHtml = renderIsolated(

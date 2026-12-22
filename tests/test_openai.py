@@ -74,7 +74,10 @@ def test_openai_replay_and_multi_vendor_acceptance(tmp_path):
     assert "gemini" not in json.dumps(manifest["populations"])
     with TestClient(create_app(root, schedule=False)) as client:
         data = client.get("/catalog").json()
-        assert set(data["vendors"]) == {"google", "openai"}
+        assert set(data["vendors"]) == set(results) == set(vendors())
+        assert next(m for m in data["models"] if m["model_id"] == "gpt-4.1")[
+            "model_page"
+        ]["url"] == "https://developers.openai.com/api/docs/models/gpt-4.1"
         assert any(m["model_id"] == "gpt-6-luna" for m in data["models"])
 
 

@@ -32,10 +32,9 @@ def enabled_config():
     return {**cfg, "enabled": True}
 
 
-def test_deepseek_disabled_by_default_and_fixtures_clean():
-    assert "deepseek" not in vendors()
-    cfg = vendors(include_disabled=True)["deepseek"]
-    assert cfg["enabled"] is False
+def test_deepseek_config_and_fixtures_clean():
+    cfg = vendors()["deepseek"]
+    assert cfg["enabled"] is True
     assert cfg["official_domains"] == ["api-docs.deepseek.com"]
     assert cfg["token_abbrev_base"] == 1024
     assert cfg["not_published"] == ["max_input_tokens", "knowledge_cutoff"]

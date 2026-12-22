@@ -13,7 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.app import Busy, database, run
 from core.history import latest
-from core.links import resolve_vendor_links, validate_catalog_page
+from core.links import model_index, resolve_vendor_links, validate_catalog_page
 from core.models import active, identity
 from core.sources import ROOT, read_raw, trusted, vendors
 
@@ -247,7 +247,11 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                     "last": last,
                 }
                 payload["models"].extend(
-                    {**model, "model_page": links.get(mid)}
+                    {
+                        **model,
+                        "model_page": links.get(mid),
+                        "model_index": None if links.get(mid) else model_index(cfg, model),
+                    }
                     for mid, model in models.items()
                 )
                 for r in db.execute(

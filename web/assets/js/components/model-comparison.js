@@ -1,32 +1,17 @@
 import { renderPriceComparisonChart } from "./chart.js";
 import {
-  detailsLink,
   esc,
   formatSeriesLabel,
   formatThaiDate,
   formatUsd,
-  renderEvidenceAction,
-  renderModelPageText,
-  resolveModelPage,
+  renderModelIdentity,
 } from "../format.js";
 
 function renderComparisonHeader(ref, ctx) {
   const model = ctx?.modelsByKey?.get(ref);
   if (!model) return esc(ref);
   const domains = ctx.domainsOf ? ctx.domainsOf(model.vendor) : [];
-  const actions = [detailsLink(model)];
-  const evHtml = renderEvidenceAction(model.provenance?.model_id, domains, {
-    labelText: "หลักฐาน",
-    subject: ref,
-  });
-  if (evHtml) actions.push(evHtml);
-  if (!resolveModelPage(model.model_page, domains)) {
-    actions.push('<span class="no-model-page">ยังไม่พบหน้าเฉพาะรุ่น</span>');
-  }
-  return (
-    `<span class="identity-cell">${renderModelPageText(ref, model, domains)}` +
-    `<span class="identity-actions">${actions.join("")}</span></span>`
-  );
+  return renderModelIdentity(model, "model_id", domains, { includeDetail: true, display: ref });
 }
 
 export function renderModelComparison(histories, refs, runs, filters, ctx = null) {

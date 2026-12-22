@@ -11,9 +11,8 @@ SONNET = "claude-sonnet-4-20250514"
 
 
 def test_anthropic_replay_and_evidence(tmp_path):
-    assert "anthropic" not in vendors()
-    cfg = vendors(include_disabled=True)["anthropic"]
-    configs = {**vendors(), "anthropic": {**cfg, "enabled": True}}
+    configs = vendors()
+    assert configs["anthropic"]["enabled"] is True
     root = tmp_path / "data"
     result = run(root, configs=configs, fixture=True)
     assert {r["status"] for r in result.values()} == {"success"}

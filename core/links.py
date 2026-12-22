@@ -172,6 +172,36 @@ def validate_catalog_page(config):
     return canonical_url
 
 
+def model_index(config, model):
+    """Offer a search in a known shared HTML document, never a model page."""
+    rule = config.get("model_index")
+    mid = model.get("model_id")
+    if not rule or not mid or mid in (config.get("suppressed_model_pages") or ()):
+        return None
+    source = next(
+        (s for s in config["sources"] if s["id"] == rule["source"]), None
+    )
+    proof = (model.get("provenance") or {}).get("model_id") or {}
+    if not source or proof.get("source_url") != source["url"]:
+        return None
+    # Only the fixed, explicitly configured Markdown source can supply the
+    # HTML counterpart. Never follow a link embedded in the excerpt.
+    url = source["url"]
+    if not re.fullmatch(r"https://[a-z0-9.-]+/(?:[\w-]+/)*[\w-]+\.md", url):
+        return None
+    base = url.removesuffix(".md")
+    if not trusted(base, config) or base in (config.get("suppressed_model_pages") or ()):
+        return None
+    field = rule.get("field", "model_id")
+    term = model.get(field)
+    excerpt = proof.get("excerpt") or ""
+    if not term or term not in excerpt or not re.search(
+        rf"(?<![\w./-]){re.escape(mid)}(?![\w./-])", excerpt
+    ):
+        return None
+    return {"url": base, "field": field}
+
+
 def resolve_vendor_links(root, config, models, run_sources, *, diagnostics=None):
     """Resolve display-only ``model_page`` objects for one vendor snapshot.
 

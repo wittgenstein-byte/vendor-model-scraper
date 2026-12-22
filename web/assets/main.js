@@ -58,7 +58,6 @@ function buildRenderContext(catalog, tableList) {
     pageIdx: state.pageIdx,
     modelsByKey,
     domainsOf: (vendor) => catalog.vendors[vendor]?.domains || [],
-    catalogPageOf: (vendor) => catalog.vendors[vendor]?.catalog_page || null,
     vendorName: (vendor) => catalog.vendors[vendor]?.name || vendor,
     registerTable(table) {
       const idx = tableList.length;

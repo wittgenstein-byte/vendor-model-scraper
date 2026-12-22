@@ -17,6 +17,7 @@ sources:
     provides: [prices]
     required: true
 catalog_page: https://docs.perplexity.ai/docs/agent-api/models
+model_index: {source: models}
 model_pages:
   - url: https://docs.perplexity.ai/docs/agent-api/models/{slug}
     fragment: true

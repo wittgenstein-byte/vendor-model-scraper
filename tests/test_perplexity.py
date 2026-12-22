@@ -86,11 +86,9 @@ def verify_proof(proof, cfg, root):
     assert proof["excerpt"] in raw
 
 
-def test_perplexity_config_disabled_and_fixtures_sanitized():
-    # SRS §11: disabled by default pending live Terms/AUP approval.
-    assert "perplexity" not in vendors()
-    cfg = vendors(include_disabled=True)["perplexity"]
-    assert cfg["enabled"] is False
+def test_perplexity_config_and_fixtures_sanitized():
+    cfg = vendors()["perplexity"]
+    assert cfg["enabled"] is True
     assert cfg["official_domains"] == ["docs.perplexity.ai"]
     assert cfg["token_abbrev_base"] is None
     assert cfg["not_published"] == ["max_input_tokens", "knowledge_cutoff"]

@@ -1,17 +1,11 @@
 import { renderSelect, vendorStatus } from "../components/filters.js";
 import { DAY_MS, PAGE_SIZE } from "../constants.js";
 import {
-  detailsLink,
   esc,
   formatShutdownDate,
   label,
   refKey,
-  renderEvidenceAction,
-  renderEvidenceLink,
-  renderModelPageText,
-  resolveCatalogPage,
-  resolveModelPage,
-  sameEvidence,
+  renderModelIdentity,
   tag,
   toThaiYmd,
 } from "../format.js";
@@ -42,7 +36,7 @@ function daysUntilShutdown(date, today) {
   return (ms - today) / DAY_MS;
 }
 
-function renderShutdown(model, days, domains) {
+function renderShutdown(model, days) {
   const confirmed = model.confirmed_shutdown_date;
   const earliest = model.earliest_shutdown_date;
   const dateField =
@@ -79,7 +73,7 @@ function renderShutdown(model, days, domains) {
     .filter(Boolean)
     .join(" · ");
   return (
-    renderEvidenceLink(prefix + formatShutdownDate(value), model.provenance?.[dateField], domains) +
+    esc(prefix + formatShutdownDate(value)) +
     (note ? `<small class="overview-note">${esc(note)}</small>` : "")
   );
 }
@@ -94,30 +88,12 @@ function renderReplacements(model, ctx) {
     return replacement?.status === "conflict" ? esc(label("conflict")) : "—";
   }
   const domains = ctx.domainsOf(model.vendor);
-  const sources = Array.isArray(model.provenance?.replacement_models)
-    ? model.provenance.replacement_models
-    : [];
   return replacement.values
     .map((id) => {
       const match = ctx.modelsByKey.get(refKey({ vendor: model.vendor, model_id: id }));
-      const annProof = sources.find((item) => item?.model_id === id)?.evidence;
-      if (match) {
-        const actions = [];
-        if (!resolveModelPage(match.model_page, domains)) {
-          actions.push('<span class="no-model-page">ยังไม่พบหน้าเฉพาะรุ่น</span>');
-        }
-        actions.push(detailsLink(match));
-        const proofHtml = renderEvidenceAction(annProof, domains, {
-          labelText: "หลักฐานประกาศ",
-          subject: id,
-        });
-        if (proofHtml) actions.push(proofHtml);
-        return (
-          `<span class="identity-cell">${renderModelPageText(id, match, domains)}` +
-          `<span class="identity-actions">${actions.join("")}</span></span>`
-        );
-      }
-      return annProof ? renderEvidenceLink(id, annProof, domains) : esc(id);
+      return match
+        ? renderModelIdentity(match, "model_id", domains, { includeDetail: true, evidence: null })
+        : `<span class="identity-cell">${esc(id)}</span>`;
     })
     .join("");
 }
@@ -154,44 +130,14 @@ export function renderOverviewResults(state, ctx) {
     .slice(offset, offset + PAGE_SIZE)
     .map(({ model, days }) => {
       const domains = ctx.domainsOf(model.vendor);
-      const name = model.display_name || model.model_id;
-      const nameEv = model.provenance?.display_name;
-      const idEv = model.provenance?.model_id;
-      const distinctEv = Boolean(nameEv && idEv && !sameEvidence(nameEv, idEv));
-      const hasPage = Boolean(resolveModelPage(model.model_page, domains));
-      const catalogPage = !hasPage && ctx.catalogPageOf
-        ? resolveCatalogPage(ctx.catalogPageOf(model.vendor), domains)
-        : null;
-      const titleActions = [detailsLink(model, { labelText: "รายละเอียดในระบบ" })];
-      if (distinctEv) {
-        const nameProofHtml = renderEvidenceAction(nameEv, domains, {
-          labelText: "หลักฐานชื่อ",
-          subject: name,
-        });
-        if (nameProofHtml) titleActions.push(nameProofHtml);
-      }
-      const idActions = [];
-      const idProofHtml = renderEvidenceAction(idEv || nameEv, domains, {
-        labelText: distinctEv ? "หลักฐาน ID" : "หลักฐาน",
-        subject: model.model_id,
+      const identity = renderModelIdentity(model, "model_id", domains, {
+        showName: true, includeDetail: true, evidence: null,
       });
-      if (idProofHtml) idActions.push(idProofHtml);
-      if (!hasPage) {
-        idActions.push('<span class="no-model-page">ยังไม่พบหน้าเฉพาะรุ่น</span>');
-        if (catalogPage) {
-          idActions.push(
-            `<a class="catalog-page" href="${esc(catalogPage)}" target="_blank" rel="noopener noreferrer" aria-label="รายการรุ่นของผู้ให้บริการ · เปิดในแท็บใหม่">รายการรุ่นของผู้ให้บริการ<span class="ext-mark" aria-hidden="true">↗</span></a>`,
-          );
-        }
-      }
       return `<tr role="row">
-      <td role="cell">
-        <div class="overview-title-row">${renderModelPageText(name, model, domains, { className: "overview-model" })}<span class="identity-actions">${titleActions.join("")}</span></div>
-        <small class="overview-note"><span class="overview-id-row">${renderModelPageText(model.model_id, model, domains)}<span class="identity-actions">${idActions.join("")}</span></span></small>
-      </td>
+      <td role="cell">${identity}</td>
       <td role="cell"><span class="overview-mobile-label">ผู้ให้บริการ</span>${esc(ctx.vendorName(model.vendor))}</td>
       <td role="cell"><span class="overview-mobile-label">สถานะ</span>${tag(model.lifecycle || "unknown")}</td>
-      <td role="cell"><span class="overview-mobile-label">ยุติบริการ</span>${renderShutdown(model, days, domains)}</td>
+      <td role="cell"><span class="overview-mobile-label">ยุติบริการ</span>${renderShutdown(model, days)}</td>
       <td role="cell"><span class="overview-mobile-label">โมเดลทดแทน</span>${renderReplacements(model, ctx)}</td>
     </tr>`;
     })
