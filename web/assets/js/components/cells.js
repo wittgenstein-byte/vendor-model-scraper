@@ -17,7 +17,11 @@ import {
   muted,
   normalizeEvidenceList,
   refKey,
+  renderEvidenceAction,
   renderEvidenceLink,
+  renderModelIdentity,
+  renderModelPageText,
+  resolveModelPage,
   tag,
   txt,
 } from "../format.js";
@@ -47,12 +51,12 @@ export function showCell(c, allowedDomains) {
   return renderEvidenceLink(c.display, c.e, allowedDomains);
 }
 
-export function deprecationCell(field, value, evidence, allowedDomains) {
+export function deprecationCell(field, value, evidence, allowedDomains, ctx = null) {
   if (!value) return cell(null, null, null, muted("ไม่มีข้อมูลในรอบนี้"));
   if (value.status === "conflict") {
     const rawChoices = Array.isArray(value.choices) ? value.choices : [];
     const choices = rawChoices.map((choice) =>
-      deprecationCell(field, { ...choice.value, status: "ok" }, choice.evidence, allowedDomains),
+      deprecationCell(field, { ...choice.value, status: "ok" }, choice.evidence, allowedDomains, ctx),
     );
     return {
       ...cell(
@@ -76,15 +80,31 @@ export function deprecationCell(field, value, evidence, allowedDomains) {
   if (field === "replacement_models") {
     const sources = Array.isArray(evidence) ? evidence : [];
     const values = Array.isArray(value.values) ? value.values : [];
-    const refs = values.map((id) =>
-      renderEvidenceLink(
-        id,
-        sources.find((item) => item?.model_id === id)?.evidence,
-        allowedDomains,
-      ),
-    );
+    const refs = values.map((id) => {
+      const annProof = sources.find((item) => item?.model_id === id)?.evidence;
+      const target = ctx?.vendor && ctx?.modelsByKey
+        ? ctx.modelsByKey.get(refKey({ vendor: ctx.vendor, model_id: id }))
+        : null;
+      if (target) {
+        const actions = [];
+        if (!resolveModelPage(target.model_page, allowedDomains)) {
+          actions.push('<span class="no-model-page">ยังไม่พบหน้าเฉพาะรุ่น</span>');
+        }
+        actions.push(detailsLink(target));
+        const proofHtml = renderEvidenceAction(annProof, allowedDomains, {
+          labelText: "หลักฐานประกาศ",
+          subject: id,
+        });
+        if (proofHtml) actions.push(proofHtml);
+        return (
+          `<span class="identity-cell">${renderModelPageText(id, target, allowedDomains)}` +
+          `<span class="identity-actions">${actions.join("")}</span></span>`
+        );
+      }
+      return renderEvidenceLink(id, annProof, allowedDomains);
+    });
     return {
-      ...cell(values.join(", "), null, null, refs.join(", ")),
+      ...cell(values.join(", "), null, null, refs.join("<br>")),
       sources: sources.map((item) => item?.evidence).filter(Boolean),
     };
   }
@@ -141,6 +161,14 @@ export function cutoffCell(value, evidence, allowedDomains, reason, previous) {
 export function fieldCell(model, key, allowedDomains) {
   const v = model?.[key];
   const e = model?.provenance?.[key];
+  if (key === "model_id" || key === "display_name") {
+    return cell(
+      v,
+      e,
+      v,
+      () => renderModelIdentity(model, key, allowedDomains, { includeDetail: false, showMissingNote: true }),
+    );
+  }
   if (key === "lifecycle") return cell(v, e, label(v || "unknown"));
   if (key === "knowledge_cutoff") {
     const proofs = model?.provenance?.cutoff_by_kind;
@@ -263,7 +291,17 @@ export function buildRow(obj, keys, proof = {}, ctx = {}) {
       const meta = modelsByKey.get(refKey(obj));
       if (meta) {
         proofs[k] = meta.provenance?.model_id;
-        html = () => detailsLink(obj) + renderEvidenceLink(v, proofs[k], allowedDomains);
+        html = () => renderModelIdentity(meta, "model_id", allowedDomains, { includeDetail: true });
+      } else {
+        const histProof = proofs[k] || obj.new_evidence || obj.old_evidence || obj.evidence || null;
+        const evHtml = renderEvidenceAction(histProof, allowedDomains, {
+          labelText: "หลักฐาน",
+          subject: String(v ?? ""),
+        });
+        html = () =>
+          `<span class="identity-cell"><span class="model-plain">${esc(v)}</span>` +
+          (evHtml ? `<span class="identity-actions">${evHtml}</span>` : "") +
+          `</span>`;
       }
     }
     cells[k] = cell(v, proofs[k], display, html);

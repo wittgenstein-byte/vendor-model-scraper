@@ -130,8 +130,201 @@ export function detailHash(model) {
   return "#detail/" + encodeURIComponent(refKey(model));
 }
 
-export function detailsLink(model) {
-  return `<a class="detail" href="${detailHash(model)}">ดู ›</a> `;
+export function detailsLink(model, { labelText = "รายละเอียด" } = {}) {
+  const name = model?.display_name || model?.model_id || "";
+  return `<a class="detail" href="${detailHash(model)}" aria-label="${esc(`รายละเอียดในระบบของ ${name}`)}">${esc(labelText)}</a>`;
+}
+
+const UNSAFE_PAGE_CHARS = /[\s\\\x00-\x1f\x7f]/;
+const UNSAFE_PAGE_ENCODED = /%2e|%2f|%5c|%00/i;
+const BAD_PAGE_EXTENSIONS = [".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".xml"];
+const BAD_PAGE_SEGMENTS = new Set([
+  "pricing",
+  "deprecations",
+  "changelog",
+  "updates",
+  "llms.txt",
+  "chat",
+  "playground",
+  "login",
+  "signin",
+  "auth",
+]);
+const SAFE_FRAGMENT_RE = /^#[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function validateOfficialHtmlUrl(rawUrl, allowedDomains, { allowFragment = false, requireFragment = false } = {}) {
+  if (typeof rawUrl !== "string" || !rawUrl) return null;
+  if (UNSAFE_PAGE_CHARS.test(rawUrl) || !rawUrl.startsWith("https://")) return null;
+  const beforeHash = rawUrl.split("#", 1)[0];
+  if (beforeHash.includes("?")) return null;
+  if (UNSAFE_PAGE_ENCODED.test(beforeHash)) return null;
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const allowed = Array.isArray(allowedDomains) && allowedDomains.includes(url.hostname);
+  if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || !allowed) {
+    return null;
+  }
+  if (rawUrl.includes("://") && /:[0-9]+\//.test(beforeHash.slice(8).split("/", 1)[0] + "/")) {
+    return null;
+  }
+  const rawAfterScheme = beforeHash.slice("https://".length);
+  const slashIdx = rawAfterScheme.indexOf("/");
+  if (slashIdx === -1) return null;
+  const rawNetloc = rawAfterScheme.slice(0, slashIdx);
+  if (rawNetloc.includes("@") || rawNetloc.includes(":")) return null;
+  const rawPath = rawAfterScheme.slice(slashIdx);
+  if (rawPath.includes("//") || rawPath.includes("/./") || rawPath.includes("/../") || rawPath.endsWith("/..") || rawPath.endsWith("/.")) {
+    return null;
+  }
+  const lowPath = rawPath.toLowerCase();
+  if (lowPath === "/" || lowPath.startsWith("/v1/") || lowPath.startsWith("/api/v1/") || lowPath === "/v1" || lowPath === "/api/v1") {
+    return null;
+  }
+  if (BAD_PAGE_EXTENSIONS.some((ext) => lowPath.endsWith(ext))) return null;
+  const segments = rawPath.split("/").filter(Boolean);
+  if (!segments.length || segments.some((seg) => seg === "." || seg === ".." || BAD_PAGE_SEGMENTS.has(seg.toLowerCase()))) {
+    return null;
+  }
+  if (url.hash) {
+    if (!allowFragment || url.hash.includes(":~:") || !SAFE_FRAGMENT_RE.test(url.hash)) {
+      return null;
+    }
+  } else if (requireFragment) {
+    return null;
+  }
+  return url;
+}
+
+export function resolveModelPage(modelPage, allowedDomains = []) {
+  if (!modelPage || typeof modelPage !== "object" || Array.isArray(modelPage)) return null;
+  if (modelPage.kind !== "page" && modelPage.kind !== "section") return null;
+  const isSection = modelPage.kind === "section";
+  const url = validateOfficialHtmlUrl(modelPage.url, allowedDomains, {
+    allowFragment: isSection,
+    requireFragment: isSection,
+  });
+  if (!url) return null;
+  return {
+    href: url.href,
+    host: url.hostname,
+    kind: modelPage.kind,
+    basis: typeof modelPage.basis === "string" ? modelPage.basis : "",
+  };
+}
+
+export function resolveCatalogPage(catalogPageUrl, allowedDomains = []) {
+  const url = validateOfficialHtmlUrl(catalogPageUrl, allowedDomains, {
+    allowFragment: false,
+    requireFragment: false,
+  });
+  return url ? url.href : null;
+}
+
+export function sameEvidence(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.source_url === b.source_url &&
+    a.raw_sha256 === b.raw_sha256 &&
+    (a.anchor || "") === (b.anchor || "") &&
+    (a.excerpt || "") === (b.excerpt || "") &&
+    (a.locator || "") === (b.locator || "")
+  );
+}
+
+function buildEvidenceAnchor(evidence, allowedDomains) {
+  if (!evidence || !evidence.source_url) return { state: "missing" };
+  let url;
+  try {
+    url = new URL(evidence.source_url);
+  } catch {
+    return { state: "invalid" };
+  }
+  const allowed = Array.isArray(allowedDomains) && allowedDomains.includes(url.hostname);
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !allowed) {
+    return { state: "invalid" };
+  }
+  if (evidence.anchor) {
+    url.hash = evidence.anchor;
+  } else if (evidence.excerpt) {
+    url.hash = ":~:text=" + encodeURIComponent(String(evidence.excerpt).slice(0, 100));
+  }
+  return { state: "ok", url };
+}
+
+function evidenceTooltip(url, evidence, extraTip = "") {
+  return [
+    url.hostname,
+    evidence.locator,
+    evidence.excerpt,
+    extraTip,
+    formatThaiDate(evidence.fetched_at),
+    evidence.method,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function renderRawLink(evidence) {
+  if (!evidence?.raw_sha256) return "";
+  return `<a class="raw" title="ดูต้นฉบับที่บันทึกไว้" aria-label="ดูต้นฉบับที่บันทึกไว้" href="/raw/${encodeURIComponent(evidence.raw_sha256)}" target="_blank" rel="noopener noreferrer">${icon("file-text", { size: 13 })}</a>`;
+}
+
+export function renderEvidenceAction(evidence, allowedDomains = [], { labelText = "หลักฐาน", subject = "" } = {}) {
+  const checked = buildEvidenceAnchor(evidence, allowedDomains);
+  if (checked.state === "missing") return "";
+  if (checked.state === "invalid") return muted("parse_failed");
+  const tip = evidenceTooltip(checked.url, evidence);
+  const aria = subject ? `${labelText}ของ ${subject} · เปิดในแท็บใหม่` : `${labelText} · เปิดในแท็บใหม่`;
+  return (
+    `<a class="ref ref-action" data-tip="${esc(tip)}" aria-label="${esc(aria)}" href="${esc(checked.url.href)}" target="_blank" rel="noopener noreferrer">${esc(labelText)}</a>` +
+    renderRawLink(evidence)
+  );
+}
+
+export function renderModelPageText(text, model, allowedDomains = [], { className = "", codeWrap = false } = {}) {
+  const display = text == null ? "" : String(text);
+  const inner = codeWrap ? `<code>${esc(display)}</code>` : esc(display);
+  const page = resolveModelPage(model?.model_page, allowedDomains);
+  if (!page) {
+    return `<span class="model-plain${className ? " " + esc(className) : ""}">${inner}</span>`;
+  }
+  const destLabel = page.kind === "section" ? "เปิดหัวข้อเฉพาะรุ่น" : "เปิดหน้าโมเดล";
+  const tip = `${destLabel}บนเว็บทางการ (${page.host}) ในแท็บใหม่\n${page.href}`;
+  const aria = `${display} · ${destLabel}บนเว็บทางการในแท็บใหม่`;
+  return (
+    `<a class="model-page${className ? " " + esc(className) : ""}" data-tip="${esc(tip)}" aria-label="${esc(aria)}" href="${esc(page.href)}" target="_blank" rel="noopener noreferrer">` +
+    `${inner}<span class="ext-mark" aria-hidden="true">↗</span></a>`
+  );
+}
+
+export function renderModelIdentity(
+  model,
+  fieldKey,
+  allowedDomains = [],
+  { includeDetail = false, detailLabel = "รายละเอียด", showMissingNote = true, catalogPage = null, codeWrap = false } = {},
+) {
+  const value = model?.[fieldKey] ?? model?.model_id ?? "";
+  const primary = renderModelPageText(value, model, allowedDomains, { codeWrap });
+  const hasPage = Boolean(resolveModelPage(model?.model_page, allowedDomains));
+  const ev = model?.provenance?.[fieldKey];
+  const actions = [];
+  if (includeDetail) actions.push(detailsLink(model, { labelText: detailLabel }));
+  const evHtml = renderEvidenceAction(ev, allowedDomains, { labelText: "หลักฐาน", subject: String(value) });
+  if (evHtml) actions.push(evHtml);
+  if (!hasPage && showMissingNote) {
+    actions.push('<span class="no-model-page">ยังไม่พบหน้าเฉพาะรุ่น</span>');
+    const safeCatalog = resolveCatalogPage(catalogPage, allowedDomains);
+    if (safeCatalog) {
+      actions.push(
+        `<a class="catalog-page" href="${esc(safeCatalog)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(`รายการรุ่นของผู้ให้บริการ · เปิดในแท็บใหม่`)}">รายการรุ่นของผู้ให้บริการ<span class="ext-mark" aria-hidden="true">↗</span></a>`,
+      );
+    }
+  }
+  return `<span class="identity-cell">${primary}${actions.length ? `<span class="identity-actions">${actions.join("")}</span>` : ""}</span>`;
 }
 
 export function explainValidation(messages) {
@@ -151,37 +344,11 @@ export function explainValidation(messages) {
 }
 
 export function renderEvidenceLink(value, evidence, allowedDomains = [], extraTip = "") {
-  if (!evidence || !evidence.source_url) return esc(value);
-  let url;
-  try {
-    url = new URL(evidence.source_url);
-  } catch {
-    return esc(value);
-  }
-  const allowed = Array.isArray(allowedDomains) && allowedDomains.includes(url.hostname);
-  if (url.protocol !== "https:" || url.username || url.password || url.port || !allowed) {
-    return muted("parse_failed");
-  }
-  if (evidence.anchor) {
-    url.hash = evidence.anchor;
-  } else if (evidence.excerpt) {
-    url.hash = ":~:text=" + encodeURIComponent(String(evidence.excerpt).slice(0, 100));
-  }
-  const tip = [
-    url.hostname,
-    evidence.locator,
-    evidence.excerpt,
-    extraTip,
-    formatThaiDate(evidence.fetched_at),
-    evidence.method,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const attrs = ' target="_blank" rel="noopener noreferrer"';
-  const raw = evidence.raw_sha256
-    ? `<a class="raw" title="ดูต้นฉบับที่บันทึกไว้" aria-label="ดูต้นฉบับที่บันทึกไว้" href="/raw/${encodeURIComponent(evidence.raw_sha256)}"${attrs}>${icon("file-text", { size: 13 })}</a>`
-    : "";
-  return `<a class="ref" data-tip="${esc(tip)}" href="${esc(url.href)}"${attrs}>${esc(value)}</a>${raw}`;
+  const checked = buildEvidenceAnchor(evidence, allowedDomains);
+  if (checked.state === "missing") return esc(value);
+  if (checked.state === "invalid") return muted("parse_failed");
+  const tip = evidenceTooltip(checked.url, evidence, extraTip);
+  return `<a class="ref" data-tip="${esc(tip)}" href="${esc(checked.url.href)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>${renderRawLink(evidence)}`;
 }
 
 export function normalizeEvidenceList(evidence) {

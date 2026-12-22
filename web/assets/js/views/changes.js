@@ -117,9 +117,10 @@ export function renderChangesView(state, ctx) {
           return row;
         }
         const row = buildRow(r, keys, {}, ctx);
+        const depCtx = { vendor: r.vendor, modelsByKey: ctx.modelsByKey };
         row.cells.field = cell(r.field, null, FIELD_NAMES[r.field]);
-        row.cells.old_value = deprecationCell(r.field, r.old_value, r.old_evidence, allowed);
-        row.cells.new_value = deprecationCell(r.field, r.new_value, r.new_evidence, allowed);
+        row.cells.old_value = deprecationCell(r.field, r.old_value, r.old_evidence, allowed, depCtx);
+        row.cells.new_value = deprecationCell(r.field, r.new_value, r.new_evidence, allowed, depCtx);
         return row;
       });
       return renderTable({ id: "changes", title: "รายการที่เปลี่ยน", keys, rows }, ctx);

@@ -47,6 +47,8 @@ export function createStore() {
     filters: {},
     overviewFilters: {},
     overviewPage: 0,
+    returnContexts: {},
+    restoreScrollY: null,
     detailBack: "models",
     pageIdx: {},
     sorting: {},
@@ -57,25 +59,53 @@ export function createStore() {
     refreshing: false,
   };
 
+  const LIST_PAGES = new Set(["home", "models", "events", "changes"]);
+
   return {
     get: () => state,
     setCatalog(catalog) {
       state.catalog = catalog;
       state.loadError = null;
     },
-    setRoute({ page, params, filters }) {
-      if (state.page === "home" && page !== "home") {
+    setRoute({ page, params, filters }, scrollY = 0) {
+      const prevPage = state.page;
+      if (prevPage === "home" && page !== "home") {
         state.overviewFilters = { ...state.filters };
         state.overviewPage = state.pageIdx.overview || 0;
       }
-      if (page === "detail" && state.page !== "detail") {
-        state.detailBack = state.page === "home" ? "home" : "models";
+      if (LIST_PAGES.has(prevPage) && page === "detail") {
+        state.detailBack = prevPage;
+        state.returnContexts[prevPage] = {
+          filters: { ...state.filters },
+          pageIdx: { ...state.pageIdx },
+          sorting: Object.fromEntries(
+            Object.entries(state.sorting).map(([k, v]) => [k, { ...v }]),
+          ),
+          scrollY: Number.isFinite(scrollY) ? scrollY : 0,
+        };
       }
+      const saved =
+        prevPage === "detail" && !filters.vendor ? state.returnContexts[page] : null;
       state.page = page;
       state.params = params;
-      state.filters = page === "home" ? { ...state.overviewFilters, ...filters } : { ...filters };
-      state.pageIdx = page === "home" && !filters.vendor ? { overview: state.overviewPage } : {};
-      state.sorting = {};
+      if (saved) {
+        state.filters = { ...saved.filters };
+        state.pageIdx = { ...saved.pageIdx };
+        state.sorting = Object.fromEntries(
+          Object.entries(saved.sorting).map(([k, v]) => [k, { ...v }]),
+        );
+        state.restoreScrollY = saved.scrollY;
+      } else {
+        state.filters = page === "home" ? { ...state.overviewFilters, ...filters } : { ...filters };
+        state.pageIdx = page === "home" && !filters.vendor ? { overview: state.overviewPage } : {};
+        state.sorting = {};
+        state.restoreScrollY = null;
+      }
+    },
+    consumeRestoreScroll() {
+      const y = state.restoreScrollY;
+      state.restoreScrollY = null;
+      return y;
     },
     setFilter(key, value) {
       state.filters[key] = value;

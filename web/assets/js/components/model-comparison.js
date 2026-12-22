@@ -1,7 +1,35 @@
 import { renderPriceComparisonChart } from "./chart.js";
-import { esc, formatSeriesLabel, formatThaiDate, formatUsd } from "../format.js";
+import {
+  detailsLink,
+  esc,
+  formatSeriesLabel,
+  formatThaiDate,
+  formatUsd,
+  renderEvidenceAction,
+  renderModelPageText,
+  resolveModelPage,
+} from "../format.js";
 
-export function renderModelComparison(histories, refs, runs, filters) {
+function renderComparisonHeader(ref, ctx) {
+  const model = ctx?.modelsByKey?.get(ref);
+  if (!model) return esc(ref);
+  const domains = ctx.domainsOf ? ctx.domainsOf(model.vendor) : [];
+  const actions = [detailsLink(model)];
+  const evHtml = renderEvidenceAction(model.provenance?.model_id, domains, {
+    labelText: "หลักฐาน",
+    subject: ref,
+  });
+  if (evHtml) actions.push(evHtml);
+  if (!resolveModelPage(model.model_page, domains)) {
+    actions.push('<span class="no-model-page">ยังไม่พบหน้าเฉพาะรุ่น</span>');
+  }
+  return (
+    `<span class="identity-cell">${renderModelPageText(ref, model, domains)}` +
+    `<span class="identity-actions">${actions.join("")}</span></span>`
+  );
+}
+
+export function renderModelComparison(histories, refs, runs, filters, ctx = null) {
   if (!histories) return "<p>กำลังอ่านราคาของโมเดลที่เลือก…</p>";
   if (histories.error) return "<p>อ่านประวัติราคาของโมเดลที่เลือกไม่สำเร็จ</p>";
   const indexes = histories.map(history => new Map(history.series.map(item => [item.key, item])));
@@ -65,6 +93,6 @@ export function renderModelComparison(histories, refs, runs, filters) {
     }) +
     `<details><summary>ราคาและส่วนต่างรายรอบ · เทียบได้ครบ ${group.overlap} รอบ</summary>
     <div class="grid"><table aria-label="ราคาเทียบรายรอบ"><thead><tr><th scope="col">เวลาเริ่มตรวจ (ไทย)</th>
-    ${refs.map(ref => `<th scope="col">${esc(ref)}</th>`).join("")}<th scope="col">ส่วนต่างสูงสุด–ต่ำสุด</th>
+    ${refs.map(ref => `<th scope="col">${renderComparisonHeader(ref, ctx)}</th>`).join("")}<th scope="col">ส่วนต่างสูงสุด–ต่ำสุด</th>
     </tr></thead><tbody>${rows}</tbody></table></div></details>`;
 }

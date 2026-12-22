@@ -10,6 +10,8 @@ import {
   formatUnit,
   formatUsd,
   label,
+  renderEvidenceAction,
+  renderModelIdentity,
   toThaiYmd,
 } from "../format.js";
 
@@ -199,7 +201,7 @@ export function renderPriceComparisonChart(series, days, { unit, roundLabels = n
 }
 
 
-function renderPriceChangeGroups(deltaItems, allEvents, vendors) {
+function renderPriceChangeGroups(deltaItems, allEvents, vendors, ctx = null) {
   const groups = new Map();
   for (const { event, pct, plotTs } of deltaItems) {
     const day = event.event === "scheduled" && /^\d{4}-\d{2}-\d{2}$/.test(event.vendor_effective_date)
@@ -256,7 +258,11 @@ function renderPriceChangeGroups(deltaItems, allEvents, vendors) {
       for (const e of group.events) {
         const key = JSON.stringify([e.vendor, e.model_id]);
         if (!models.has(key)) models.set(key, {
-          vendor: vendors?.[e.vendor]?.name || e.vendor || "—", model: e.model_id || "—", rows: [],
+          vendorSlug: e.vendor,
+          vendor: vendors?.[e.vendor]?.name || e.vendor || "—",
+          model: e.model_id || "—",
+          sampleProof: e.new_evidence || e.old_evidence || null,
+          rows: [],
         });
         const context = [formatComponent(e.component), formatTier(e.service_tier),
           e.region, formatConditionText(e.condition)].filter(Boolean).join(" · ");
@@ -269,9 +275,20 @@ function renderPriceChangeGroups(deltaItems, allEvents, vendors) {
     }
     const bodies = [...models.values()].sort((a, b) =>
       a.vendor.localeCompare(b.vendor) || a.model.localeCompare(b.model)
-    ).map(({ vendor, model, rows }) => {
+    ).map(({ vendorSlug, vendor, model, sampleProof, rows }) => {
+      const meta = vendorSlug && ctx?.modelsByKey ? ctx.modelsByKey.get(`${vendorSlug}/${model}`) : null;
+      const domains = vendorSlug && ctx?.domainsOf ? ctx.domainsOf(vendorSlug) : [];
+      let modelHtml;
+      if (meta) {
+        modelHtml = renderModelIdentity(meta, "model_id", domains, { includeDetail: true });
+      } else if (sampleProof && domains.length) {
+        const evHtml = renderEvidenceAction(sampleProof, domains, { labelText: "หลักฐาน", subject: model });
+        modelHtml = `<span class="identity-cell"><span class="model-plain">${esc(model)}</span>${evHtml ? `<span class="identity-actions">${evHtml}</span>` : ""}</span>`;
+      } else {
+        modelHtml = esc(model);
+      }
       const names = `<td rowspan="${rows.length}">${esc(vendor)}</td>
-        <th scope="rowgroup" rowspan="${rows.length}">${esc(model)}</th>`;
+        <th scope="rowgroup" rowspan="${rows.length}">${modelHtml}</th>`;
       return `<tbody>${rows.map((cells, i) => `<tr>${i === 0 ? names : ""}${cells}</tr>`).join("")}</tbody>`;
     }).join("");
     const date = esc(formatShutdownDate(day));
@@ -439,7 +456,7 @@ function renderDailyActivityChart(events, vendors) {
   );
 }
 
-export function renderEventsTimelineChart(events, { vendors = {} } = {}) {
+export function renderEventsTimelineChart(events, { vendors = {}, ctx = null } = {}) {
   if (!Array.isArray(events) || !events.length) return "";
 
   const deltaItems = [];
@@ -454,7 +471,7 @@ export function renderEventsTimelineChart(events, { vendors = {} } = {}) {
   }
 
   if (deltaItems.length > 0) {
-    return renderPriceChangeGroups(deltaItems, events, vendors);
+    return renderPriceChangeGroups(deltaItems, events, vendors, ctx);
   }
   return renderDailyActivityChart(events, vendors);
 }

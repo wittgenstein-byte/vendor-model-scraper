@@ -28,3 +28,8 @@ sources:
     url: https://developers.openai.com/api/docs/models/{slug}.md
     method: http_markdown
     provides: [context_window, max_input_tokens, max_output_tokens, knowledge_cutoff, reasoning]
+catalog_page: https://developers.openai.com/api/docs/models
+model_pages:
+  - url: https://developers.openai.com/api/docs/models/{slug}
+    exclude_slugs: [all, compare]
+suppressed_model_pages: []

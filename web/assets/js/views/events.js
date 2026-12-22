@@ -144,7 +144,7 @@ export function renderEventsView(state, ctx) {
   const kpi = renderEventsKpi(filtered);
   const chart = renderIsolated(
     "แนวโน้มเหตุการณ์ราคา",
-    () => renderEventsTimelineChart(filtered, { vendors: db.vendors }),
+    () => renderEventsTimelineChart(filtered, { vendors: db.vendors, ctx }),
     { onError: ctx.onError },
   );
   const body = renderIsolated(
@@ -170,7 +170,7 @@ export function renderEventsView(state, ctx) {
     ? "<p>จำนวนรอบที่ทุกโมเดลมีอย่างน้อยหนึ่งเงื่อนไขราคาตรงกัน นับแต่ละรอบครั้งเดียว</p>" : "";
   const chips = refs.map(ref => `<button type="button" data-action="remove-history-model" data-key="${esc(ref)}" aria-label="นำ ${esc(ref)} ออก">${esc(ref)} ×</button>`).join(" ");
   const comparison = refs.length > 1
-    ? renderModelComparison(ctx.priceHistory, refs, db.runs, filters)
+    ? renderModelComparison(ctx.priceHistory, refs, db.runs, filters, ctx)
     : model
     ? renderModelPriceHistory(ctx.priceHistory, filters, ctx.domainsOf(model.vendor))
     : "";

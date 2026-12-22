@@ -58,6 +58,7 @@ function buildRenderContext(catalog, tableList) {
     pageIdx: state.pageIdx,
     modelsByKey,
     domainsOf: (vendor) => catalog.vendors[vendor]?.domains || [],
+    catalogPageOf: (vendor) => catalog.vendors[vendor]?.catalog_page || null,
     vendorName: (vendor) => catalog.vendors[vendor]?.name || vendor,
     registerTable(table) {
       const idx = tableList.length;
@@ -298,9 +299,11 @@ function applyRoute() {
   const state = store.get();
   const prevPage = state.page;
   const nextRoute = parseRouteHash(location.hash, state.catalog);
-  store.setRoute(nextRoute);
+  store.setRoute(nextRoute, window.scrollY || 0);
   renderApp();
-  if (prevPage !== nextRoute.page) window.scrollTo(0, 0);
+  const restoreY = store.consumeRestoreScroll();
+  if (restoreY != null) window.scrollTo(0, restoreY);
+  else if (prevPage !== nextRoute.page) window.scrollTo(0, 0);
 }
 
 async function load() {
@@ -372,10 +375,13 @@ document.addEventListener("keydown", ev => {
 });
 
 document.addEventListener("click", (ev) => {
-  const btn = ev.target.closest?.("[data-action]");
+  const target = ev.target instanceof Element ? ev.target : ev.target?.parentElement;
+  const btn = target?.closest?.("[data-action]");
   if (!btn) {
-    const tr = ev.target.closest?.("tr[data-href]");
-    if (tr && !ev.target.closest?.("a, button")) location.hash = tr.dataset.href;
+    const tr = target?.closest?.("tr[data-href]");
+    if (tr && !target?.closest?.("a, button, input, select, label, summary, [tabindex]")) {
+      location.hash = tr.dataset.href;
+    }
     return;
   }
   const { action, key } = btn.dataset;

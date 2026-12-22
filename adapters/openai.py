@@ -400,6 +400,105 @@ def combine(fragments):
                 row.setdefault("prices", []).append(dict(fee, basis_evidence=proof))
 
 
+_MODEL_PAGE_LINK = re.compile(
+    r"\[[^\]]+\]\(((?:https://developers\.openai\.com)?/api/docs/models/([\w.-]+)\.md)\)"
+)
+_PRICING_LINK = re.compile(r"\]\((?:https://developers\.openai\.com)?/api/docs/pricing(?:#|\))")
+_DETAIL_SOURCE_URL = re.compile(
+    r"^https://developers\.openai\.com/api/docs/models/([\w.-]+)\.md$"
+)
+_NON_MODEL_SLUGS = frozenset({"all", "compare"})
+
+
+def _openai_catalog_link(mid, model):
+    saw_pricing = False
+    for field in ("model_id", "display_name"):
+        ev = (model.get("provenance") or {}).get(field) or {}
+        url = ev.get("source_url") or ""
+        if not url.endswith("/api/docs/models/all.md"):
+            continue
+        excerpt = ev.get("excerpt") or ""
+        if match := _MODEL_PAGE_LINK.search(excerpt):
+            slug = match[2]
+            if slug in _NON_MODEL_SLUGS:
+                continue
+            inline_id = re.search(r"Model ID: `([\w.-]+)`", excerpt)
+            if inline_id and inline_id[1] != mid:
+                continue
+            return (
+                {
+                    "url": f"https://developers.openai.com/api/docs/models/{slug}",
+                    "kind": "page",
+                    "basis": "catalog_link",
+                    "base_url": url,
+                },
+                "",
+            )
+        if _PRICING_LINK.search(excerpt):
+            saw_pricing = True
+    return None, ("pricing_link_only" if saw_pricing else "")
+
+
+def _openai_detail_sources(mid, sources):
+    found = []
+    for src in sources:
+        url = src.get("url") or ""
+        match = _DETAIL_SOURCE_URL.fullmatch(url)
+        if (
+            match
+            and match[1] not in _NON_MODEL_SLUGS
+            and src.get("source") == "detail"
+            and src.get("status") in (200, "200")
+            and src.get("sha")
+            and mid in (src.get("model_ids") or ())
+        ):
+            found.append((match[1], url, src["sha"]))
+    return found
+
+
+def needed_raw_shas(models, sources):
+    shas = set()
+    for mid, model in models.items():
+        cat, _ = _openai_catalog_link(mid, model)
+        if cat:
+            continue
+        for _, _, sha in _openai_detail_sources(mid, sources):
+            shas.add(sha)
+    return shas
+
+
+def resolve_model_pages(models, sources, raw_docs):
+    result = {}
+    for mid, model in models.items():
+        cat, reason = _openai_catalog_link(mid, model)
+        if cat:
+            result[mid] = {"candidates": [cat], "reason": ""}
+            continue
+        candidates = []
+        seen = set()
+        for slug, url, sha in _openai_detail_sources(mid, sources):
+            text = raw_docs.get(sha) or ""
+            decl = re.search(r"(?m)^Model ID: \x60([\w.-]+)\x60", text)
+            if not decl or decl[1] != mid:
+                continue
+            target = f"https://developers.openai.com/api/docs/models/{slug}"
+            if target not in seen:
+                seen.add(target)
+                candidates.append(
+                    {
+                        "url": target,
+                        "kind": "page",
+                        "basis": "detail_doc",
+                        "base_url": url,
+                    }
+                )
+        result[mid] = {
+            "candidates": candidates,
+            "reason": "" if candidates else (reason or "no_model_page"),
+        }
+    return result
+
+
 def parse(source_id, raw_document):
     parsers = {
         "models": catalog,

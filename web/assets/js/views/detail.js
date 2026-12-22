@@ -15,6 +15,8 @@ import {
   normalizeEvidenceList,
   refKey,
   renderEvidenceLink,
+  renderModelIdentity,
+  resolveCatalogPage,
   tag,
 } from "../format.js";
 import { resolveReferenceDay } from "../schema.js";
@@ -22,6 +24,7 @@ import { icon } from "../icons.js";
 import { renderEventsTable } from "./events.js";
 
 function renderMetaRibbon(model, ctx) {
+  const allowed = ctx.domainsOf(model.vendor);
   const facts = [];
   if (model.context_window?.status === "ok" && model.context_window.value != null) {
     facts.push(`Context ${model.context_window.approximate ? "≈ " : ""}${money(model.context_window.value)}`);
@@ -39,7 +42,11 @@ function renderMetaRibbon(model, ctx) {
 
   return (
     `<div class="model-meta-ribbon" aria-label="สรุปข้อมูลรุ่น">` +
-    `<code>${esc(model.model_id)}</code>` +
+    renderModelIdentity(model, "model_id", allowed, {
+      includeDetail: false,
+      showMissingNote: true,
+      codeWrap: true,
+    }) +
     `<span>${esc(ctx.vendorName(model.vendor))}</span>` +
     (model.category ? `<span>${esc(model.category)}</span>` : "") +
     tag(model.lifecycle || "unknown") +
@@ -49,13 +56,18 @@ function renderMetaRibbon(model, ctx) {
   );
 }
 
+const BACK_LINKS = Object.freeze({
+  home: ["home", "ภาพรวม"],
+  models: ["models", "ตารางโมเดล"],
+  events: ["events", "ประวัติราคา"],
+  changes: ["changes", "การเปลี่ยนแปลง"],
+});
+
 export function renderDetailView(state, ctx) {
   const db = state.catalog;
   const m = db.models.find((item) => refKey(item) === state.params);
-  const eyebrowHtml =
-    state.detailBack === "home"
-      ? `<a href="#home">${icon("arrow-left", { size: 14 })}<span>ภาพรวม</span></a>`
-      : `<a href="#models">${icon("arrow-left", { size: 14 })}<span>ตารางโมเดล</span></a>`;
+  const [backHash, backLabel] = BACK_LINKS[state.detailBack] || BACK_LINKS.models;
+  const eyebrowHtml = `<a href="#${backHash}">${icon("arrow-left", { size: 14 })}<span>${esc(backLabel)}</span></a>`;
   if (!m) {
     return {
       eyebrowHtml,
@@ -63,7 +75,12 @@ export function renderDetailView(state, ctx) {
     };
   }
   const allowed = ctx.domainsOf(m.vendor);
-  const titleHtml = renderEvidenceLink(m.display_name, m.provenance?.display_name, allowed);
+  const catalogPage = ctx.catalogPageOf ? resolveCatalogPage(ctx.catalogPageOf(m.vendor), allowed) : null;
+  const titleHtml = renderModelIdentity(m, "display_name", allowed, {
+    includeDetail: false,
+    showMissingNote: true,
+    catalogPage,
+  });
   const ribbonHtml = renderMetaRibbon(m, ctx);
 
   const specsHtml = renderIsolated(
@@ -83,11 +100,12 @@ export function renderDetailView(state, ctx) {
       ].map((k) => [k, FIELD_NAMES[k], fieldCell(m, k, allowed)]);
 
       if (DEPRECATION_FIELDS.some((k) => m[k])) {
+        const depCtx = { vendor: m.vendor, modelsByKey: ctx.modelsByKey };
         for (const key of DEPRECATION_FIELDS) {
           entries.push([
             key,
             FIELD_NAMES[key],
-            deprecationCell(key, m[key], m.provenance?.[key], allowed),
+            deprecationCell(key, m[key], m.provenance?.[key], allowed, depCtx),
           ]);
         }
       }

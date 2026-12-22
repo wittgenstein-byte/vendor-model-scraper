@@ -1127,6 +1127,97 @@ def combine(fragments):
             cat_row.setdefault("prices", []).extend(derived)
 
 
+_DETAIL_SOURCE_URL = re.compile(
+    r"^https://docs\.grok\.com/developers/models/([a-zA-Z0-9][a-zA-Z0-9._-]*)\.md$"
+)
+
+
+def _xai_catalog_link(mid, model):
+    for field in ("display_name", "model_id"):
+        ev = (model.get("provenance") or {}).get(field) or {}
+        src_url = ev.get("source_url") or ""
+        if src_url != "https://docs.grok.com/developers/models.md":
+            continue
+        locator = ev.get("locator") or ""
+        for match in DETAIL_LINK.finditer(ev.get("excerpt") or ""):
+            slug = match[2].strip()
+            if not re.fullmatch(MODEL, slug):
+                continue
+            if slug == mid or locator.endswith("/ Link"):
+                return {
+                    "url": f"https://docs.grok.com/developers/models/{slug}",
+                    "kind": "page",
+                    "basis": "catalog_link",
+                    "base_url": src_url,
+                }
+    return None
+
+
+def _xai_detail_sources(mid, sources):
+    found = []
+    for src in sources:
+        url = src.get("url") or ""
+        match = _DETAIL_SOURCE_URL.fullmatch(url)
+        if (
+            match
+            and src.get("source") == "detail"
+            and src.get("status") in (200, "200")
+            and src.get("sha")
+            and mid in (src.get("model_ids") or ())
+        ):
+            found.append((match[1], url, src["sha"]))
+    return found
+
+
+def _xai_declares_id(text, mid):
+    body = strip_fences(text)
+    for match in re.finditer(r"(?m)^-\s+\*\*([^*]+?):?\*\*:?\s*(.+?)\s*$", body):
+        key = clean_label(match[1].rstrip(":"))
+        if key in ("model name", "model id", "api model id"):
+            return re.findall(MODEL, match[2].strip()) == [mid]
+    return False
+
+
+def needed_raw_shas(models, sources):
+    shas = set()
+    for mid, model in models.items():
+        if _xai_catalog_link(mid, model):
+            continue
+        for _, _, sha in _xai_detail_sources(mid, sources):
+            shas.add(sha)
+    return shas
+
+
+def resolve_model_pages(models, sources, raw_docs):
+    result = {}
+    for mid, model in models.items():
+        cat = _xai_catalog_link(mid, model)
+        if cat:
+            result[mid] = {"candidates": [cat], "reason": ""}
+            continue
+        candidates = []
+        seen = set()
+        for slug, url, sha in _xai_detail_sources(mid, sources):
+            if not _xai_declares_id(raw_docs.get(sha) or "", mid):
+                continue
+            target = f"https://docs.grok.com/developers/models/{slug}"
+            if target not in seen:
+                seen.add(target)
+                candidates.append(
+                    {
+                        "url": target,
+                        "kind": "page",
+                        "basis": "detail_doc",
+                        "base_url": url,
+                    }
+                )
+        result[mid] = {
+            "candidates": candidates,
+            "reason": "" if candidates else "no_model_page",
+        }
+    return result
+
+
 def parse(source_id, raw_document):
     parsers = {
         "models": models,

@@ -362,6 +362,146 @@ def thinking(doc):
             yield row
 
 
+_MODEL_PAGE_LINK = re.compile(
+    r"\[[^\]]+\]\(((?:https://platform\.claude\.com)?/docs/en/models/([\w.-]+)/overview)(?:\.md)?\)"
+)
+_DETAIL_SOURCE_URL = re.compile(
+    r"^https://platform\.claude\.com/docs/en/models/([\w.-]+)/overview\.md$"
+)
+_FRONTMATTER_URL = re.compile(
+    r"(?m)^url:\s*(https://platform\.claude\.com/docs/en/models/[\w.-]+/overview)\s*$"
+)
+_DEPRECATION_LINK = re.compile(r"about-claude/model-deprecations")
+
+
+def _anthropic_known_ids(mid, model):
+    ids = {mid}
+    aliases = model.get("aliases")
+    if isinstance(aliases, list):
+        ids.update(a for a in aliases if isinstance(a, str) and a)
+    return ids
+
+
+def _anthropic_detail_sources(mid, model, sources):
+    known = _anthropic_known_ids(mid, model)
+    found = []
+    seen = set()
+    for field in ("model_id", "display_name"):
+        ev = (model.get("provenance") or {}).get(field) or {}
+        url = ev.get("source_url") or ""
+        sha = ev.get("raw_sha256")
+        match = _DETAIL_SOURCE_URL.fullmatch(url)
+        if match and sha and (url, sha) not in seen:
+            seen.add((url, sha))
+            found.append((match[1], url, sha))
+    for src in sources:
+        url = src.get("url") or ""
+        sha = src.get("sha")
+        match = _DETAIL_SOURCE_URL.fullmatch(url)
+        if (
+            match
+            and sha
+            and src.get("source") == "detail"
+            and src.get("status") in (200, "200")
+            and known.intersection(src.get("model_ids") or ())
+            and (url, sha) not in seen
+        ):
+            seen.add((url, sha))
+            found.append((match[1], url, sha))
+    return found
+
+
+def _anthropic_declares_id(text, mid):
+    id_re = re.compile(rf"(?<![\w-]){re.escape(mid)}(?![\w-])")
+    if re.search(rf"(?m)^Model ID:\s*\x60{re.escape(mid)}\x60", text):
+        return True
+    for cells, _ in markdown_tables(text):
+        for key in ("claude api", "api model id", "model id"):
+            if id_re.search(cells.get(key, "")):
+                return True
+        spec = label(
+            cells.get("specification")
+            or cells.get("field")
+            or cells.get("property")
+            or cells.get("platform")
+            or ""
+        )
+        if spec in {"claude api", "api model id", "model id"}:
+            val = (
+                cells.get("value")
+                or cells.get("limit")
+                or cells.get("model id")
+                or cells.get("api model id")
+                or ""
+            )
+            if id_re.search(val):
+                return True
+    return False
+
+
+def needed_raw_shas(models, sources):
+    shas = set()
+    for mid, model in models.items():
+        for _, _, sha in _anthropic_detail_sources(mid, model, sources):
+            shas.add(sha)
+    return shas
+
+
+def resolve_model_pages(models, sources, raw_docs):
+    result = {}
+    for mid, model in models.items():
+        candidates = []
+        seen_urls = set()
+        saw_deprecation = False
+
+        for field in ("display_name", "model_id"):
+            ev = (model.get("provenance") or {}).get(field) or {}
+            src_url = ev.get("source_url") or ""
+            excerpt = ev.get("excerpt") or ""
+            if _DEPRECATION_LINK.search(src_url) or _DEPRECATION_LINK.search(excerpt):
+                saw_deprecation = True
+            if not src_url.endswith("/docs/en/models/overview.md"):
+                continue
+            if match := _MODEL_PAGE_LINK.search(excerpt):
+                target = f"https://platform.claude.com/docs/en/models/{match[2]}/overview"
+                if target not in seen_urls:
+                    seen_urls.add(target)
+                    candidates.append(
+                        {
+                            "url": target,
+                            "kind": "page",
+                            "basis": "catalog_link",
+                            "base_url": src_url,
+                        }
+                    )
+
+        for slug, url, sha in _anthropic_detail_sources(mid, model, sources):
+            text = raw_docs.get(sha) or ""
+            if not _anthropic_declares_id(text, mid):
+                continue
+            fm = _FRONTMATTER_URL.search(text)
+            target = fm[1] if fm else f"https://platform.claude.com/docs/en/models/{slug}/overview"
+            if target not in seen_urls:
+                seen_urls.add(target)
+                candidates.append(
+                    {
+                        "url": target,
+                        "kind": "page",
+                        "basis": "detail_doc",
+                        "base_url": url,
+                    }
+                )
+
+        if candidates:
+            reason = ""
+        elif saw_deprecation or model.get("lifecycle") == "retired":
+            reason = "retired_deprecation_only"
+        else:
+            reason = "no_model_page"
+        result[mid] = {"candidates": candidates, "reason": reason}
+    return result
+
+
 def parse(source_id, raw_document):
     parsers = {
         "models": models,

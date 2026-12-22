@@ -13,6 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.app import Busy, database, run
 from core.history import latest
+from core.links import resolve_vendor_links, validate_catalog_page
 from core.models import active, identity
 from core.sources import ROOT, read_raw, trusted, vendors
 
@@ -224,17 +225,7 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
             db.execute("BEGIN")
             for slug, cfg in configs.items():
                 last, models = latest(db, slug)
-                payload["vendors"][slug] = {
-                    "name": cfg["display_name"],
-                    "domains": cfg["official_domains"],
-                    "scope": cfg["pricing_scope"],
-                    "last": last,
-                }
-                payload["models"].extend(models.values())
-                for r in db.execute(
-                    "SELECT * FROM runs WHERE vendor=? ORDER BY started DESC", (slug,)
-                ):
-                    payload["runs"].append(dict(r))
+                fetches_by_run = {}
                 for r in db.execute(
                     "SELECT run_id,info FROM source_fetches WHERE vendor=? ORDER BY rowid DESC",
                     (slug,),
@@ -242,9 +233,27 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                     info = json.loads(r["info"])
                     if info.get("url") and not trusted(info["url"], cfg):
                         info["url"] = ""
-                    payload["sources"].append(
-                        dict(run_id=r["run_id"], vendor=slug, **info)
-                    )
+                    source_entry = dict(run_id=r["run_id"], vendor=slug, **info)
+                    payload["sources"].append(source_entry)
+                    if last and r["run_id"] == last["run_id"]:
+                        fetches_by_run.setdefault(r["run_id"], []).append(source_entry)
+                run_sources = fetches_by_run.get(last["run_id"], []) if last else []
+                links = resolve_vendor_links(root, cfg, models, run_sources) if last else {}
+                payload["vendors"][slug] = {
+                    "name": cfg["display_name"],
+                    "domains": cfg["official_domains"],
+                    "scope": cfg["pricing_scope"],
+                    "catalog_page": validate_catalog_page(cfg),
+                    "last": last,
+                }
+                payload["models"].extend(
+                    {**model, "model_page": links.get(mid)}
+                    for mid, model in models.items()
+                )
+                for r in db.execute(
+                    "SELECT * FROM runs WHERE vendor=? ORDER BY started DESC", (slug,)
+                ):
+                    payload["runs"].append(dict(r))
                 for table, key in (
                     ("model_changes", "changes"),
                     ("price_events", "events"),
