@@ -179,7 +179,7 @@ header,
   flex: 1 1 280px;
 }
 
-#eyebrow {
+#detail-back:not([hidden]) {
   display: block;
   color: var(--ink-muted);
   font-size: var(--text-xs);
@@ -188,7 +188,7 @@ header,
   overflow-wrap: anywhere;
 }
 
-#eyebrow a {
+#detail-back a {
   color: var(--ink-link);
   display: inline-flex;
   align-items: center;

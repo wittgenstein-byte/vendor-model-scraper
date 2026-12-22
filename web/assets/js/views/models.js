@@ -1,6 +1,6 @@
 import { renderIsolated } from "../components/boundary.js";
 import { buildRow, cell, fieldCell } from "../components/cells.js";
-import { matchesFilters, renderFilterBar, renderSelect } from "../components/filters.js";
+import { matchesFilters, renderFilterBar, renderModelSearch, renderSelect } from "../components/filters.js";
 import { renderTable } from "../components/table.js";
 import { FIELD_NAMES } from "../constants.js";
 import {
@@ -136,7 +136,7 @@ export function renderModelsView(state, ctx) {
   const filters = state.filters;
 
   const extra =
-    `<input type="search" id="query" aria-label="ค้นหา Model ID หรือชื่อ" placeholder="ค้นหา Model ID หรือชื่อ" value="${esc(filters.q || "")}">` +
+    renderModelSearch(filters.q) +
     renderSelect("category", "ทุกประเภท", all.map((m) => m.category), { filters, vendors: db.vendors }) +
     renderSelect("lifecycle", "ทุกสถานะรุ่น", all.map((m) => m.lifecycle), { filters, vendors: db.vendors }) +
     renderSelect("validation", "ทุกผลตรวจ", ["pass", "warning", "error"], { filters, vendors: db.vendors }) +

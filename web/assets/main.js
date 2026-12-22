@@ -128,21 +128,12 @@ function renderNav(page) {
 function renderChrome(state) {
   const db = state.catalog;
   const titleEl = $("title");
-  const eyebrowEl = $("eyebrow");
   const refreshEl = $("refresh");
   const freshnessEl = $("freshness");
   const alertEl = $("alert");
 
   renderNav(state.page);
   if (titleEl) titleEl.textContent = PAGE_NAMES[state.page] || PAGE_NAMES.home;
-  if (eyebrowEl && db) {
-    const vendorNames = Object.values(db.vendors).map((v) => v.name);
-    eyebrowEl.textContent = db.demo
-      ? `ข้อมูลทดสอบ · Phase 0${vendorNames.length > 1 ? ` · ${vendorNames.length} ผู้ให้บริการ` : ""}`
-      : vendorNames.length > 1
-        ? `ทะเบียนโมเดล · เปิดใช้งาน ${vendorNames.length} ผู้ให้บริการ`
-        : "ทะเบียนโมเดล · " + vendorNames.join(", ");
-  }
   const busy = Boolean(
     state.refreshing || db?.busy || db?.runs?.some((r) => r.status === "running"),
   );
@@ -264,7 +255,11 @@ function renderApp() {
 
   store.setTables(tableList);
   if (result.titleHtml != null && $("title")) $("title").innerHTML = result.titleHtml;
-  if (result.eyebrowHtml != null && $("eyebrow")) $("eyebrow").innerHTML = result.eyebrowHtml;
+  const detailBack = $("detail-back");
+  if (detailBack) {
+    detailBack.innerHTML = result.backHtml ?? "";
+    detailBack.hidden = !result.backHtml;
+  }
   viewEl.innerHTML = result.bodyHtml;
 }
 

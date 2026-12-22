@@ -1,4 +1,4 @@
-import { renderSelect, vendorStatus } from "../components/filters.js";
+import { renderModelSearch, renderSelect, vendorStatus } from "../components/filters.js";
 import { DAY_MS, PAGE_SIZE } from "../constants.js";
 import {
   esc,
@@ -228,7 +228,7 @@ export function renderHomeView(state, ctx) {
     bodyHtml: `<section class="overview" aria-label="ภาพรวมทุกผู้ให้บริการ">
       ${renderDirectory(catalog.directory, catalog)}
       <div class="overview-controls">
-        <input type="search" id="query" aria-label="ค้นหาโมเดล" placeholder="ค้นหาชื่อหรือรหัสโมเดล" value="${esc(filters.q || "")}">
+        ${renderModelSearch(filters.q)}
         ${renderSelect("vendor", "ทุกผู้ให้บริการ", Object.keys(options.vendors), options)}
         ${renderSelect("lifecycle", "ทุกสถานะ", lifecycles, options)}
       </div>

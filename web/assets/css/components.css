@@ -186,6 +186,28 @@ button.kpi-cell:hover {
   min-width: 0;
 }
 
+.model-search {
+  position: relative;
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+
+.model-search-icon {
+  position: absolute;
+  inset-inline-start: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.model-search input[type="search"] {
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: 37px;
+  border-radius: var(--radius-pill);
+}
+
 .overview-insights {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1142,7 +1164,7 @@ path.plot-point-removed {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .overview-controls input {
+  .overview-controls .model-search {
     grid-column: 1 / -1;
   }
 

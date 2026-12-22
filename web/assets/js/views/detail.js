@@ -64,10 +64,10 @@ export function renderDetailView(state, ctx) {
   const db = state.catalog;
   const m = db.models.find((item) => refKey(item) === state.params);
   const [backHash, backLabel] = BACK_LINKS[state.detailBack] || BACK_LINKS.models;
-  const eyebrowHtml = `<a href="#${backHash}">${icon("arrow-left", { size: 14 })}<span>${esc(backLabel)}</span></a>`;
+  const backHtml = `<a href="#${backHash}">${icon("arrow-left", { size: 14 })}<span>${esc(backLabel)}</span></a>`;
   if (!m) {
     return {
-      eyebrowHtml,
+      backHtml,
       bodyHtml: `<section class="panel pad"><p>ไม่พบโมเดลนี้ในข้อมูลล่าสุด</p></section>`,
     };
   }
@@ -379,7 +379,7 @@ export function renderDetailView(state, ctx) {
 
   return {
     titleHtml,
-    eyebrowHtml,
+    backHtml,
     bodyHtml: ribbonHtml + specsHtml + pricesHtml + history + schedulesHtml + eventsHtml,
   };
 }

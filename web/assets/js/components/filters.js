@@ -1,4 +1,12 @@
 import { esc, formatComponent, label, toThaiYmd } from "../format.js";
+import { icon } from "../icons.js";
+
+export function renderModelSearch(value = "") {
+  return `<div class="model-search">
+    ${icon("search", { size: 16, className: "model-search-icon" })}
+    <input type="search" id="query" aria-label="ค้นหาโมเดล" placeholder="ค้นหาชื่อหรือรหัสโมเดล" value="${esc(value)}">
+  </div>`;
+}
 
 export function vendorStatus(mode) {
   if (mode === "reference_only") return "เอกสารอ้างอิงเท่านั้น";

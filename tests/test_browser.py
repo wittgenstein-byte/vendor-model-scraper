@@ -422,7 +422,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert page.locator(".overview-table tbody tr").count() == 1
             assert watch.locator("strong").inner_text() == "0"
             page.locator(".overview-table a.detail").first.click()
-            page.locator('#eyebrow a[href="#home"]').click()
+            page.locator('#detail-back a[href="#home"]').click()
             assert page.locator("#query").input_value() == "shared-id"
             assert vendor_filter.input_value() == "google"
             page.set_viewport_size({"width": 390, "height": 844})
@@ -1129,7 +1129,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             for area in ("#title", ".model-meta-ribbon"):
                 assert page.locator(f"{area} a.ref-action").count() == 1
                 assert page.locator(f"{area} a.raw").count() == 1
-            page.locator('#eyebrow a[href="#models"]').click()
+            page.locator('#detail-back a[href="#models"]').click()
             page.wait_for_selector("table.data-table", timeout=5000)
             assert page.locator('select[data-filter="vendor"]').input_value() == "google"
 
