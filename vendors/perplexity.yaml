@@ -1,6 +1,6 @@
 vendor: perplexity
 display_name: Perplexity Agent API
-enabled: false
+enabled: true
 official_domains: [docs.perplexity.ai]
 token_abbrev_base: null
 not_published: [max_input_tokens, knowledge_cutoff]

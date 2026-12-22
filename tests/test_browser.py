@@ -137,7 +137,7 @@ def test_local_ui(tmp_path):
                     assert len(rows) == 1 and rows[0]["model_id"] == "gemini-4-carbon"
                     assert "https://" in rows[0]["source_url"] and rows[0]["fetched_at"]
                     page.locator("a.detail").first.click()
-                    page.wait_for_selector("svg.plot")
+                    page.wait_for_selector('table[aria-label="ราคาตามวันตรวจ"]')
                     assert "32,768" in page.locator("body").inner_text()
                     page.locator(".ref").first.focus()
                     assert page.locator("#tooltip").is_visible()
@@ -323,6 +323,8 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             page.goto(base)
             page.wait_for_selector(".overview-table", timeout=7000)
             directory = page.locator(".provider-directory")
+            assert not directory.evaluate("(el) => el.open")
+            directory.locator("summary").click()
             assert directory.locator("li").count() == 8
             assert directory.locator('[data-mode="reference_only"]').count() == 2
             for slug, host in (
@@ -555,7 +557,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 m.prices[0].raw_label = "=HYPERLINK(\\"https://evil.example\\", \\"x\\")";
                 render();
             }""")
-            reasoning_row = page.locator("tbody tr").filter(has_text="Thinking").first
+            reasoning_row = page.locator("tbody tr").filter(has_text="Reasoning Effort").first
             reasoning_text = reasoning_row.inner_text()
             assert "ข้อมูลขัดกัน" in reasoning_text
             assert '{"control"' not in reasoning_text
@@ -565,7 +567,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             spec_raw = dl.value.path().read_bytes()
             assert spec_raw.startswith(b"\xef\xbb\xbf")
             spec_rows = list(csv.DictReader(io.StringIO(spec_raw.decode("utf-8-sig"))))
-            thinking_csv = next(r for r in spec_rows if r["field"] == "Thinking")
+            thinking_csv = next(r for r in spec_rows if r["field"] == "Reasoning Effort")
             assert (
                 "https://docs.grok.com/developers/model-capabilities/text/reasoning.md"
                 in thinking_csv["source_url"]
@@ -642,7 +644,7 @@ def test_redesign_invariants(tmp_path):
             catalog_gate.set()
             page.wait_for_selector("table.overview-table", timeout=7000)
             assert page.locator(".skeleton-shell").count() == 0
-            assert page.locator(".kpi-strip .kpi-cell").count() == 4
+            assert page.locator(".kpi-strip").count() == 0
 
             # 2. Crisp Lucide SVG icons & ARIA semantics in nav, actions, and sortable headers.
             assert page.locator("#nav a svg.icon").count() == 5
@@ -668,10 +670,65 @@ def test_redesign_invariants(tmp_path):
             assert page.locator("#tooltip").is_visible()
             assert len(page.locator("#tooltip").inner_text().strip()) > 3
 
-            # 3. D-03 Price chart: gridlines, legend, scheduled marker, interactive .plot-hit tooltip.
+            # 3. D-03 Daily prices, separate schedules and actual price changes.
             page.goto(f"{base}/#detail/google%2Fgemini-4-carbon")
-            page.wait_for_selector("svg.plot", timeout=5000)
+            page.wait_for_selector('table[aria-label="ราคาตามวันตรวจ"]', timeout=5000)
             assert page.locator(".model-meta-ribbon").is_visible()
+            assert page.locator("svg.plot").count() == 0
+            def compare_history(route):
+                response = route.fetch()
+                raw = response.json()
+                base = next(
+                    item
+                    for item in raw["series"]
+                    if item["component"] == "input"
+                    and item["service_tier"] == "standard"
+                    and item["unit"] == "per_1m_tokens"
+                )
+
+                def series(component, tier, unit, prompt, first, second):
+                    return {
+                        **base,
+                        "key": f"{component}-{tier}-{unit}-{prompt}",
+                        "component": component,
+                        "service_tier": tier,
+                        "unit": unit,
+                        "condition": {"prompt_tokens": prompt},
+                        "days": {
+                            "2026-12-19": {"amount_usd": first},
+                            "2026-12-20": {"amount_usd": second},
+                        },
+                    }
+
+                route.fulfill(
+                    response=response,
+                    json={
+                        "series": [
+                            series("input", "standard", "per_1m_tokens", "<=272000", "40", "45"),
+                            series("input", "standard", "per_1m_tokens", ">272000", "80", "80"),
+                            series("input", "priority", "per_1m_tokens", "<=272000", "90", "90"),
+                            series("input", "standard", "per_call", "<=272000", "3", "3"),
+                            series("cache_read", "standard", "per_1m_tokens", "<=272000", "2", "2"),
+                            series("cache_read", "standard", "per_1m_tokens", ">272000", "4", "4"),
+                        ]
+                    },
+                )
+
+            history_route = "**/price-history?**"
+            page.route(history_route, compare_history)
+            page.reload()
+            page.wait_for_selector("svg.plot")
+            assert page.locator("svg.plot .plot-comparison-line").count() == 2
+            component = page.locator('select[data-filter="historyComponent"]')
+            component.select_option("cache")
+            daily = page.get_by_role("table", name="ราคาตามวันตรวจ")
+            assert daily.locator("tbody tr").count() == 2
+            assert daily.locator("thead th").count() == 3
+            assert page.locator("svg.plot").count() == 0
+            component.select_option("input")
+            assert page.locator("svg.plot .plot-comparison-line").count() == 2
+            page.unroute(history_route, compare_history)
+
             page.evaluate("""() => {
                 const baseEv = db.events.find(
                     e => e.vendor === "google" && e.model_id === "gemini-4-carbon" && e.component === "input"
@@ -732,10 +789,8 @@ def test_redesign_invariants(tmp_path):
             }""")
             assert page.locator("svg.plot .plot-grid").count() >= 2
             assert page.locator(".chart-legend").is_visible()
-            assert (
-                page.locator("svg.plot .plot-line-scheduled, svg.plot .plot-point-scheduled").count()
-                >= 1
-            )
+            assert page.get_by_role("heading", name="ประกาศราคาล่วงหน้า").is_visible()
+            assert page.locator("svg.plot .plot-line-scheduled, svg.plot .plot-point-scheduled").count() == 0
             detail_hit = page.locator('svg.plot .plot-hit[tabindex="0"][data-tip]').first
             detail_hit.scroll_into_view_if_needed()
             detail_hit.focus()
@@ -804,6 +859,24 @@ def test_redesign_invariants(tmp_path):
                 tips.append(page.locator("#tooltip").inner_text())
             combined_tips = "\n".join(tips)
             assert "60" in combined_tips and "-25" in combined_tips
+
+            point = delta_hits.first
+            day = point.get_attribute("data-day")
+            groups = page.locator(f'.price-change-group[data-day="{day}"]')
+            point.click()
+            assert groups.count() == 1
+            assert page.locator(".price-change-group[open]").count() == groups.count()
+            assert groups.evaluate_all("(els) => els.every(el => el.open)")
+            table = groups.first.get_by_role("table")
+            assert table.is_visible()
+            assert table.locator("thead th").all_inner_texts()[3:6] == ["ราคาเดิม", "ราคาใหม่", "เปลี่ยนแปลง (%)"]
+            assert table.locator("tbody tr").count() >= 2
+            prices = table.locator("tbody tr").first.locator(".num").all_inner_texts()
+            assert prices[0].startswith("$") and prices[1].startswith("$") and prices[2].endswith("%")
+            groups.first.locator("summary").click()
+            point.focus()
+            point.press("Enter")
+            assert groups.first.evaluate("(el) => el.open && el.firstElementChild === document.activeElement")
 
             # 5. prefers-reduced-motion + light/dark + desktop/mobile zero horizontal overflow.
             page.emulate_media(reduced_motion="reduce")

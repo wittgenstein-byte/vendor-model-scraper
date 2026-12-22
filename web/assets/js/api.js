@@ -31,6 +31,25 @@ export function createCatalogApi(fetchFn = (...args) => fetch(...args)) {
       }
     },
 
+    async fetchPriceHistory(modelRef, signal, byRound = false) {
+      const slash = modelRef.indexOf("/");
+      const query = new URLSearchParams({
+        vendor: modelRef.slice(0, slash),
+        model_id: modelRef.slice(slash + 1),
+      });
+      if (byRound) query.set("by_round", "true");
+      const res = await fetchFn(`/price-history?${query}`, { signal });
+      if (!res.ok) throw new ApiError("อ่านประวัติราคาไม่สำเร็จ", { status: res.status });
+      return res.json();
+    },
+
+    async fetchPriceCandidates(refs, signal) {
+      const query = new URLSearchParams(refs.map(ref => ["ref", ref]));
+      const res = await fetchFn(`/price-candidates?${query}`, { signal });
+      if (!res.ok) throw new ApiError("อ่านรายชื่อโมเดลที่เทียบได้ไม่สำเร็จ", { status: res.status });
+      return res.json();
+    },
+
     async triggerRun({ vendor } = {}) {
       const qs = vendor ? `?vendor=${encodeURIComponent(vendor)}` : "";
       let res;

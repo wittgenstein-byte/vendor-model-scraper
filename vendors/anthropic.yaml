@@ -1,6 +1,6 @@
 vendor: anthropic
 display_name: Anthropic Claude API
-enabled: false
+enabled: true
 official_domains: [platform.claude.com]
 token_abbrev_base: null
 not_published: []

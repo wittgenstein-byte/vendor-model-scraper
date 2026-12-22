@@ -4,6 +4,11 @@ export const POLL_INTERVAL_MS = 2200;
 export const DAY_MS = 86400000;
 
 export const STATUS_NAMES = Object.freeze({
+  ga: "Active",
+  preview: "Preview",
+  deprecated: "Deprecated",
+  retired: "Retired",
+  unknown: "Unknown",
   success: "สำเร็จ",
   running: "กำลังดึงข้อมูล",
   adapter_broken: "ตัวอ่านผิดปกติ",
@@ -76,7 +81,7 @@ export const FIELD_NAMES = Object.freeze({
   max_output_tokens: "Max output",
   max_output_tokens_default: "Max output (ค่าเริ่มต้น)",
   knowledge_cutoff: "Knowledge cutoff",
-  reasoning: "Thinking",
+  reasoning: "Reasoning Effort",
   validation: "ผลตรวจ",
   input: "Input",
   output: "Output",
@@ -138,7 +143,7 @@ export const FIELD_DESCRIPTIONS = Object.freeze({
   vendor: "ชื่อผู้ให้บริการที่เป็นเจ้าของเอกสารต้นทาง",
   display_name: "ชื่อรุ่นที่แสดงในเอกสารทางการของผู้ให้บริการ",
   category: "หมวดหลักของโมเดล เช่น ข้อความ ภาพ วิดีโอ หรือ embedding",
-  lifecycle: "สถานะวงจรชีวิตของรุ่น (GA, Preview, เลิกแนะนำ หรือยุติบริการแล้ว)",
+  lifecycle: "สถานะวงจรชีวิตของรุ่น (Active, Preview, Deprecated หรือ Retired)",
   earliest_shutdown_date: "วันที่เร็วที่สุดที่อาจยุติบริการตามนโยบายหรือประกาศเบื้องต้น",
   confirmed_shutdown_date: "วันยุติบริการที่ผู้ให้บริการประกาศยืนยันอย่างเป็นทางการ",
   replacement_models: "รุ่นทดแทนที่ผู้ให้บริการแนะนำให้ย้ายไปใช้งานแทน",

@@ -298,3 +298,9 @@ header,
 :root:not([data-custom-accent]) .brand img {
   filter: grayscale(1);
 }
+.sidebar[hidden] { display: none; }
+.sidebar[hidden] + .workspace { margin-left: 0; max-width: none; }
+.workspace-heading { display: flex; align-items: center; gap: var(--space-3); }
+.workspace-heading > div { min-width: 0; }
+#nav-toggle { width: 32px; height: 32px; padding: 0; border-radius: 50%; display: inline-grid; place-items: center; flex: none; }
+#nav-toggle[aria-expanded="false"] .nav-chevron { transform: translateX(10px) scaleX(-1); }

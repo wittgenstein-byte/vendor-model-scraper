@@ -3,7 +3,6 @@ import {
   formatComponent,
   formatConditionText,
   formatDeltaPct,
-  formatSeriesLabel,
   formatShortThaiDate,
   formatShutdownDate,
   formatThaiDate,
@@ -11,19 +10,9 @@ import {
   formatUnit,
   formatUsd,
   label,
-  money,
   toThaiYmd,
 } from "../format.js";
-import { renderSelect } from "./filters.js";
 
-const EVENT_TYPES = Object.freeze([
-  "added",
-  "increase",
-  "decrease",
-  "scheduled",
-  "restored",
-  "removed",
-]);
 
 const STACK_ORDER = Object.freeze([
   "added",
@@ -34,17 +23,10 @@ const STACK_ORDER = Object.freeze([
   "removed",
 ]);
 
-const MAX_LOLLIPOP_ITEMS = 60;
 const MAX_STACKED_DAYS = 30;
 
 function roundCoord(n) {
   return Math.round(n * 10) / 10;
-}
-
-function niceTickUsd(value) {
-  if (!Number.isFinite(value) || value <= 0) return "$0";
-  const rounded = Number(value.toPrecision(3));
-  return "$" + money(rounded);
 }
 
 function parseEffectiveTs(event) {
@@ -156,423 +138,164 @@ function buildEventTooltip(event, { vendorName = "", includeModel = false } = {}
   return lines.join("\n");
 }
 
-function computeSeriesSummary(values) {
-  const active = values.filter((v) => v.event !== "scheduled");
-  const scheduled = values.filter((v) => v.event === "scheduled");
-  const latestActive = active.at(-1) || null;
-  const firstActive = active.find((v) => Number.isFinite(Number(v.new_amount_usd))) || null;
-  const latestScheduled = scheduled.at(-1) || null;
-
-  const chips = [];
-  if (latestActive) {
-    if (latestActive.event === "removed" || latestActive.new_amount_usd == null) {
-      chips.push(`สถานะ <strong>${esc(label("removed"))}</strong>`);
-    } else {
-      chips.push(`ปัจจุบัน <strong>${esc(formatUsd(latestActive.new_amount_usd))}</strong>`);
-    }
-  } else if (latestScheduled && latestScheduled.old_amount_usd != null) {
-    chips.push(`ปัจจุบัน <strong>${esc(formatUsd(latestScheduled.old_amount_usd))}</strong>`);
-  }
-
-  if (
-    firstActive &&
-    latestActive &&
-    firstActive !== latestActive &&
-    latestActive.new_amount_usd != null
-  ) {
-    const startAmt = Number(firstActive.new_amount_usd);
-    const endAmt = Number(latestActive.new_amount_usd);
-    if (Number.isFinite(startAmt) && Number.isFinite(endAmt) && startAmt > 0 && startAmt !== endAmt) {
-      const net = ((endAmt - startAmt) / startAmt) * 100;
-      const cls = net > 0 ? "up" : "down";
-      chips.push(`สุทธิ <span class="${cls}">${esc(formatDeltaPct(net))}</span>`);
-    } else {
-      chips.push("แนวโน้ม <strong>คงที่</strong>");
-    }
-  }
-
-  if (latestScheduled && latestScheduled.new_amount_usd != null) {
-    const pct = resolveDeltaPct(latestScheduled);
-    const pctPart = Number.isFinite(pct) && pct !== 0 ? ` (${formatDeltaPct(pct)})` : "";
-    const effPart = latestScheduled.vendor_effective_date
-      ? ` · มีผล ${formatShutdownDate(latestScheduled.vendor_effective_date)}`
-      : "";
-    chips.push(
-      `ประกาศล่วงหน้า <strong>${esc(formatUsd(latestScheduled.new_amount_usd))}${esc(pctPart)}</strong>${esc(effPart)}`,
-    );
-  }
-
-  chips.push(`${values.length.toLocaleString()} เหตุการณ์`);
-  return chips.join(" · ");
-}
-
-export function renderPriceChart(events, { filters = {}, vendors = {} } = {}) {
-  if (!Array.isArray(events) || !events.length) return "";
-  const groups = new Map();
-  const chronological = [...events].reverse();
-
-  for (let idx = 0; idx < chronological.length; idx += 1) {
-    const e = chronological[idx];
-    if (!e || typeof e !== "object") continue;
-    const { plotTs, detectedTs } = parseEffectiveTs(e);
-    if (!Number.isFinite(plotTs)) continue;
-    const key = formatSeriesLabel(e) || "รายการราคาหลัก";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ ...e, _plotTs: plotTs, _detectedTs: detectedTs, _order: idx });
-  }
-  if (!groups.size) return "";
-
-  const keys = [...groups.keys()].sort();
-  const selectedKey = filters.series && groups.has(filters.series) ? filters.series : keys[0];
-  const values = [...groups.get(selectedKey)].sort((a, b) => {
-    if (a._plotTs !== b._plotTs) return a._plotTs - b._plotTs;
-    const aSched = a.event === "scheduled" ? 1 : 0;
-    const bSched = b.event === "scheduled" ? 1 : 0;
-    if (aSched !== bSched) return aSched - bSched;
-    if (a._detectedTs !== b._detectedTs) return a._detectedTs - b._detectedTs;
-    return a._order - b._order;
-  });
-
-  const amounts = [];
-  for (const v of values) {
-    const nextNum = v.new_amount_usd == null ? NaN : Number(v.new_amount_usd);
-    const prevNum = v.old_amount_usd == null ? NaN : Number(v.old_amount_usd);
-    if (Number.isFinite(nextNum)) amounts.push(nextNum);
-    if (Number.isFinite(prevNum)) amounts.push(prevNum);
-  }
-
-  const maxAmount = Math.max(...amounts, 0.000001);
-  const yMax = maxAmount * 1.12;
-  const left = 86;
-  const right = 788;
-  const top = 26;
-  const bottom = 172;
-  const plotW = right - left;
-  const plotH = bottom - top;
-  const yOf = (val) => bottom - (Math.max(0, val) / yMax) * plotH;
-
-  const start = values[0]._plotTs;
-  const end = values.at(-1)._plotTs;
-  const sameTime = end <= start;
-
-  const coords = values.map((v, idx) => {
-    let x;
-    if (values.length === 1) {
-      x = left + plotW * 0.35;
-    } else if (sameTime) {
-      x = left + 28 + (idx / (values.length - 1)) * (plotW - 56);
-    } else {
-      x = left + ((v._plotTs - start) / (end - start)) * plotW;
-    }
-    return { v, x };
-  });
-
-  // Prevent exact horizontal collisions when multiple events share the same timestamp.
-  for (let i = 1; i < coords.length; i += 1) {
-    if (coords[i].x - coords[i - 1].x < 6) {
-      coords[i].x = Math.min(right, coords[i - 1].x + 8);
-    }
-  }
-
-  // Horizontal gridlines + Y-axis ticks (4 levels: 0%, 33%, 67%, 100%).
-  const gridParts = [];
-  for (const frac of [0, 1 / 3, 2 / 3, 1]) {
-    const val = yMax * frac;
-    const y = roundCoord(bottom - frac * plotH);
-    if (frac > 0) {
-      gridParts.push(`<line class="plot-grid" x1="${left}" y1="${y}" x2="${right}" y2="${y}"/>`);
-    }
-    gridParts.push(
-      `<text class="plot-text" x="${left - 10}" y="${roundCoord(y + 4)}" text-anchor="end">${esc(niceTickUsd(val))}</text>`,
-    );
-  }
-
-  let obsLine = "";
-  let schedLine = "";
-  let lastObs = null;
-  const markers = [];
-  const presentKinds = new Set();
-
-  for (const { v, x } of coords) {
-    const kind = EVENT_TYPES.includes(v.event) ? v.event : "added";
-    presentKinds.add(kind);
-    const rx = roundCoord(x);
-    const num = v.new_amount_usd == null ? NaN : Number(v.new_amount_usd);
-    const oldNum = v.old_amount_usd == null ? NaN : Number(v.old_amount_usd);
-    let markerY = bottom;
-
-    if (kind === "scheduled") {
-      if (Number.isFinite(num)) {
-        markerY = yOf(num);
-        const ry = roundCoord(markerY);
-        if (lastObs) {
-          schedLine += ` M${roundCoord(lastObs.x)} ${roundCoord(lastObs.y)} H${rx} V${ry}`;
-        } else if (Number.isFinite(oldNum)) {
-          const anchorX = sameTime
-            ? Math.max(left, rx - 60)
-            : left + ((Math.max(start, v._detectedTs) - start) / Math.max(1, end - start)) * plotW;
-          const anchorY = roundCoord(yOf(oldNum));
-          schedLine += ` M${roundCoord(anchorX)} ${anchorY} H${rx} V${ry}`;
-        }
-      }
-    } else if (kind === "removed" || !Number.isFinite(num)) {
-      markerY = bottom;
-      if (lastObs) {
-        obsLine += ` H${rx}`;
-        schedLine += ` M${rx} ${roundCoord(lastObs.y)} V${bottom}`;
-        lastObs = null;
-      } else if (Number.isFinite(oldNum)) {
-        schedLine += ` M${rx} ${roundCoord(yOf(oldNum))} V${bottom}`;
-      }
-    } else {
-      markerY = yOf(num);
-      const ry = roundCoord(markerY);
-      if (lastObs) {
-        obsLine += ` H${rx} V${ry}`;
-      } else {
-        obsLine += ` M${rx} ${ry}`;
-      }
-      lastObs = { x, y: markerY, amount: num };
-    }
-
-    const ry = roundCoord(markerY);
-    const pct = resolveDeltaPct(v);
-    let deltaSvg = "";
-    if (
-      (kind === "increase" || kind === "decrease" || kind === "scheduled") &&
-      Number.isFinite(pct) &&
-      pct !== 0
-    ) {
-      const deltaText = formatDeltaPct(pct, { decimals: 1, arrow: false });
-      const labelY =
-        kind === "decrease"
-          ? Math.min(bottom - 6, ry + 18)
-          : Math.max(top - 6, ry - 10);
-      const anchor = rx > right - 36 ? "end" : rx < left + 36 ? "start" : "middle";
-      const cls = kind === "increase" ? "up" : kind === "decrease" ? "down" : "";
-      deltaSvg = `<text class="plot-delta-label${cls ? " " + cls : ""}" x="${rx}" y="${roundCoord(labelY)}" text-anchor="${anchor}">${esc(deltaText)}</text>`;
-    }
-
-    const tip = buildEventTooltip(v);
-    const aria = `${label(kind)} ${v.new_amount_usd != null ? formatUsd(v.new_amount_usd) : ""}`.trim();
-    markers.push(
-      `<g class="plot-hit" tabindex="0" role="img" aria-label="${esc(aria)}" data-tip="${esc(tip)}">` +
-        `<circle cx="${rx}" cy="${ry}" r="11" fill="transparent" stroke="none"/>` +
-        renderMarkerShape(kind, rx, ry) +
-        deltaSvg +
-        `</g>`,
-    );
-  }
-
-  const xLabels = [];
-  const startLabel = toThaiYmd(start);
-  const lastIsScheduled = values.at(-1)?.event === "scheduled";
-  const endLabel = sameTime
-    ? values.length > 1
-      ? `${values.length} เหตุการณ์ในวันเดียวกัน`
-      : "พบราคาครั้งแรก"
-    : `${toThaiYmd(end)}${lastIsScheduled ? " (มีผล)" : ""}`;
-  xLabels.push(`<text class="plot-text" x="${left}" y="196">${esc(startLabel)}</text>`);
-  if (!sameTime && values.length > 2) {
-    const midTs = start + (end - start) / 2;
-    xLabels.push(
-      `<text class="plot-text" x="${roundCoord(left + plotW / 2)}" y="196" text-anchor="middle">${esc(toThaiYmd(midTs))}</text>`,
-    );
-  }
-  xLabels.push(`<text class="plot-text" x="${right}" y="196" text-anchor="end">${esc(endLabel)}</text>`);
-
-  const orderedLegend = EVENT_TYPES.filter((k) => presentKinds.has(k));
-
-  return (
-    `<section class="panel pad chart-panel">` +
-    `<div class="chart-head split">` +
-    `<h2>ประวัติราคา (USD)</h2>` +
-    renderSelect("series", "เลือกรายการราคา", keys, { filters, vendors }) +
-    `</div>` +
-    `<div class="chart-meta">${computeSeriesSummary(values)}</div>` +
-    `<svg class="plot" viewBox="0 0 820 212" role="img" aria-label="กราฟประวัติราคา">` +
-    gridParts.join("") +
-    `<path class="plot-axis" d="M${left} ${top}V${bottom}H${right}"/>` +
-    (obsLine ? `<path class="plot-line" d="${obsLine.trim()}"/>` : "") +
-    (schedLine
-      ? `<path class="plot-line-scheduled" d="${schedLine.trim()}" stroke-dasharray="5 4"/>`
-      : "") +
-    markers.join("") +
-    xLabels.join("") +
-    `</svg>` +
-    renderLegend(orderedLegend) +
-    `</section>`
-  );
-}
-
-function renderDeltaLollipopChart(deltaItems, allEvents, vendors) {
-  const totalDeltas = deltaItems.length;
-  let plotted = [...deltaItems];
-  const capped = plotted.length > MAX_LOLLIPOP_ITEMS;
-  if (capped) {
-    // Keep highest-impact price changes first, prioritizing observed changes over scheduled.
-    plotted.sort((a, b) => {
-      const aObs = a.event.event === "scheduled" ? 0 : 1;
-      const bObs = b.event.event === "scheduled" ? 0 : 1;
-      if (aObs !== bObs) return bObs - aObs;
-      return Math.abs(b.pct) - Math.abs(a.pct);
-    });
-    plotted = plotted.slice(0, MAX_LOLLIPOP_ITEMS);
-  }
-  plotted.sort((a, b) => {
-    if (a.plotTs !== b.plotTs) return a.plotTs - b.plotTs;
-    return Math.abs(b.pct) - Math.abs(a.pct);
-  });
-
-  const maxAbsPct = Math.max(60, ...plotted.map((item) => Math.abs(item.pct) * 1.15));
-  const yLim = Math.ceil(maxAbsPct / 20) * 20;
-
-  const left = 68;
-  const right = 790;
-  const top = 24;
-  const bottom = 176;
-  const plotW = right - left;
-  const plotH = bottom - top;
-  const yZero = top + plotH / 2;
-  const yOf = (pct) => yZero - (pct / yLim) * (plotH / 2);
-
-  const gridParts = [];
-  const showThresholdLeftTick = Math.abs(yOf(50) - yZero) >= 16;
-  for (const tick of [-yLim, -50, 0, 50, yLim]) {
-    if (Math.abs(tick) === 50 && yLim === 50) continue;
-    const y = roundCoord(yOf(tick));
-    if (tick === 0) {
-      gridParts.push(`<line class="plot-axis" x1="${left}" y1="${y}" x2="${right}" y2="${y}"/>`);
-    } else if (Math.abs(tick) === 50) {
-      gridParts.push(
-        `<line class="plot-threshold" x1="${left}" y1="${y}" x2="${right}" y2="${y}" stroke-dasharray="4 4"/>`,
-      );
-    } else {
-      gridParts.push(`<line class="plot-grid" x1="${left}" y1="${y}" x2="${right}" y2="${y}"/>`);
-    }
-    if (Math.abs(tick) !== 50 || showThresholdLeftTick) {
-      const tickText = tick > 0 ? `+${tick}%` : `${tick}%`;
-      gridParts.push(
-        `<text class="plot-text" x="${left - 10}" y="${roundCoord(y + 4)}" text-anchor="end">${esc(tickText)}</text>`,
-      );
-    }
-  }
-  gridParts.push(
-    `<text class="plot-text" x="${right}" y="${roundCoord(yOf(50) - 4)}" text-anchor="end">V-11 +50%</text>`,
-    `<text class="plot-text" x="${right}" y="${roundCoord(yOf(-50) + 12)}" text-anchor="end">V-11 -50%</text>`,
-  );
-
-  const count = plotted.length;
-  const slotW = count > 0 ? plotW / count : plotW;
-  const hitW = roundCoord(Math.max(10, Math.min(28, slotW)));
-  const showAllLabels = count <= 16;
-  const presentKinds = new Set();
-  const stems = [];
-  const dividers = [];
-  let prevDay = "";
-
-  for (let i = 0; i < count; i += 1) {
-    const item = plotted[i];
-    const { event: e, pct, plotTs } = item;
-    const x = count === 1 ? left + plotW / 2 : left + (i + 0.5) * slotW;
-    const rx = roundCoord(x);
-    const ry = roundCoord(yOf(pct));
-    const kind = e.event === "scheduled" ? "scheduled" : pct >= 0 ? "increase" : "decrease";
-    presentKinds.add(kind);
-
-    const day = toThaiYmd(plotTs);
-    if (prevDay && day !== prevDay) {
-      const divX = roundCoord(left + i * slotW);
-      dividers.push(`<line class="plot-grid" x1="${divX}" y1="${top}" x2="${divX}" y2="${bottom}"/>`);
-    }
-    prevDay = day;
-
-    const stemCls =
-      kind === "scheduled"
-        ? "plot-stem-scheduled"
-        : pct >= 0
-          ? "plot-stem-up"
-          : "plot-stem-down";
-    const dashAttr = kind === "scheduled" ? ' stroke-dasharray="4 3"' : "";
-
-    let labelSvg = "";
-    if (showAllLabels) {
-      const dy = pct >= 0 ? Math.max(top - 6, ry - 10) : Math.min(bottom + 12, ry + 17);
-      const cls = kind === "increase" ? "up" : kind === "decrease" ? "down" : "";
-      labelSvg =
-        `<text class="plot-delta-label${cls ? " " + cls : ""}" x="${rx}" y="${roundCoord(dy)}" text-anchor="middle">` +
-        `${esc(formatDeltaPct(pct, { decimals: 0, arrow: false }))}</text>`;
-    }
-
-    const hitTop = roundCoord(Math.min(yZero, ry) - 8);
-    const hitHeight = roundCoord(Math.abs(yZero - ry) + 16);
-    const vendorName = vendors?.[e.vendor]?.name || e.vendor || "";
-    const tip = buildEventTooltip(e, { vendorName, includeModel: true });
-    const aria = `${vendorName} ${e.model_id || ""} ${label(kind)} ${formatDeltaPct(pct)}`.trim();
-
-    stems.push(
-      `<g class="plot-hit" tabindex="0" role="img" aria-label="${esc(aria)}" data-tip="${esc(tip)}">` +
-        `<rect x="${roundCoord(rx - hitW / 2)}" y="${hitTop}" width="${hitW}" height="${hitHeight}" fill="transparent" stroke="none"/>` +
-        `<line class="${stemCls}" x1="${rx}" y1="${roundCoord(yZero)}" x2="${rx}" y2="${ry}"${dashAttr}/>` +
-        renderMarkerShape(kind, rx, ry) +
-        labelSvg +
-        `</g>`,
-    );
-  }
-
-  const firstDay = toThaiYmd(plotted[0].plotTs);
-  const lastDay = toThaiYmd(plotted.at(-1).plotTs);
-  const xLabels = [
-    `<text class="plot-text" x="${left}" y="200">${esc(formatShortThaiDate(firstDay))}</text>`,
+export function renderPriceComparisonChart(series, days, { unit, roundLabels = null, spread = false }) {
+  const axisLabel = `${spread ? "ส่วนต่างราคา" : "ราคา"} (USD ${formatUnit(unit)})`;
+  const left = 82;
+  const right = 758;
+  const top = 14;
+  const bottom = 154;
+  const times = days.map((day, index) => roundLabels ? index : Date.parse(day + "T00:00:00Z"));
+  const span = times.at(-1) - times[0];
+  const amounts = series.flatMap((item) => Object.values(item.days).map((price) => Number(price.amount_usd)));
+  const max = amounts.reduce((peak, amount) => Math.max(peak, amount), 0);
+  const xOf = (time) => span ? roundCoord(left + (time - times[0]) / span * (right - left)) : (left + right) / 2;
+  const yOf = (amount) => max ? roundCoord(bottom - amount / max * (bottom - top)) : bottom;
+  const styles = [
+    ["var(--chart-line)", ""],
+    ["var(--chart-scheduled)", "6 4"],
+    ["var(--tone-warning-ink)", "2 4"],
+    ["var(--tone-danger-ink)", "8 3 2 3"],
   ];
-  if (firstDay !== lastDay) {
-    const midDay = toThaiYmd(plotted[Math.floor(count / 2)].plotTs);
-    if (midDay !== firstDay && midDay !== lastDay) {
-      xLabels.push(
-        `<text class="plot-text" x="${roundCoord(left + plotW / 2)}" y="200" text-anchor="middle">${esc(formatShortThaiDate(midDay))}</text>`,
-      );
-    }
-    xLabels.push(
-      `<text class="plot-text" x="${right}" y="200" text-anchor="end">${esc(formatShortThaiDate(lastDay))}</text>`,
-    );
-  } else {
-    xLabels.push(
-      `<text class="plot-text" x="${right}" y="200" text-anchor="end">${esc(`${totalDeltas.toLocaleString()} รายการในวันเดียวกัน`)}</text>`,
-    );
+
+  const ticks = (max ? [0, 1 / 3, 2 / 3, 1] : [0]).map((fraction) => {
+    const y = yOf(max * fraction);
+    const amount = Number((max * fraction).toPrecision(3));
+    const tickLabel = amount > 0 && amount < 0.000001 ? `$${amount.toExponential(2)}` : formatUsd(amount);
+    return `<line class="plot-grid" x1="${left}" y1="${y}" x2="${right}" y2="${y}"/><text class="plot-text" x="${left - 8}" y="${y + 4}" text-anchor="end">${esc(tickLabel)}</text>`;
+  }).join("");
+  const dateLabels = times.length === 1 ? times : times.length < 5 ? [times[0], times.at(-1)] :
+    [times[0], times[0] + span / 2, times.at(-1)];
+  const dates = dateLabels.map((time, index) =>
+    `<text class="plot-text" x="${xOf(roundLabels ? Math.round(time) : time)}" y="178" text-anchor="${index === 0 ? "start" : index === dateLabels.length - 1 ? "end" : "middle"}">${esc(roundLabels ? roundLabels.get(days[Math.round(time)]) : formatShutdownDate(new Date(time).toISOString().slice(0, 10)))}</text>`,
+  ).join("");
+
+  const layers = series.map((item, index) => {
+    const [color, dash] = styles[index % styles.length];
+    let connected = false;
+    let path = "";
+    const marks = [];
+    days.forEach((day, dayIndex) => {
+      const price = item.days[day];
+      if (!price) {
+        connected = false;
+        return;
+      }
+      const x = xOf(times[dayIndex]);
+      const y = yOf(Number(price.amount_usd));
+      path += connected ? ` H${x} V${y}` : ` M${x} ${y}`;
+      connected = true;
+      const tip = esc(`${item.seriesLabel} · ${roundLabels?.get(day) ?? formatShutdownDate(day)} · ${formatUsd(price.amount_usd)}`);
+      marks.push(`<g class="plot-hit" tabindex="0" aria-label="${tip}" data-tip="${tip}"><circle cx="${x}" cy="${y}" r="4" fill="${color}"/></g>`);
+    });
+    return `<path class="plot-comparison-line" d="${path.trim()}" fill="none" stroke="${color}" stroke-width="2.5" stroke-dasharray="${dash}"/>${marks.join("")}`;
+  }).join("");
+  const legend = series.map((item, index) => {
+    const [color, dash] = styles[index % styles.length];
+    return `<span class="chart-legend-item"><svg width="24" height="8" aria-hidden="true"><path d="M0 4H24" stroke="${color}" stroke-width="2" stroke-dasharray="${dash}"/></svg> ${esc(item.seriesLabel)}</span>`;
+  }).join("");
+  return `<svg class="plot" viewBox="0 -24 800 212" role="group" aria-label="${esc(axisLabel)} ตาม${roundLabels ? "รอบตรวจ" : "วันตรวจ"}">
+    <text class="plot-text" x="${left}" y="-6">${esc(axisLabel)}</text>${ticks}${layers}${dates}</svg>
+    <div class="chart-legend">${legend}</div>`;
+}
+
+
+function renderPriceChangeGroups(deltaItems, allEvents, vendors) {
+  const groups = new Map();
+  for (const { event, pct, plotTs } of deltaItems) {
+    const day = event.event === "scheduled" && /^\d{4}-\d{2}-\d{2}$/.test(event.vendor_effective_date)
+      ? event.vendor_effective_date : toThaiYmd(plotTs);
+    const key = JSON.stringify([day, event.event, pct]);
+    if (!groups.has(key)) groups.set(key, { day, kind: event.event, pct, events: [] });
+    groups.get(key).events.push(event);
   }
-
-  const incCount = deltaItems.filter((d) => d.event.event === "increase").length;
-  const decCount = deltaItems.filter((d) => d.event.event === "decrease").length;
-  const schedCount = deltaItems.filter((d) => d.event.event === "scheduled").length;
-  const v11Count = deltaItems.filter((d) => Math.abs(d.pct) > 50).length;
-  const nonDeltaCount = allEvents.length - totalDeltas;
-
-  const metaParts = [];
-  if (incCount) metaParts.push(`<span class="up">ราคาขึ้น ${incCount.toLocaleString()}</span>`);
-  if (decCount) metaParts.push(`<span class="down">ราคาลง ${decCount.toLocaleString()}</span>`);
-  if (schedCount) metaParts.push(`ประกาศล่วงหน้า <strong>${schedCount.toLocaleString()}</strong>`);
-  if (v11Count) metaParts.push(`เกิน ±50% (V-11) <strong>${v11Count.toLocaleString()}</strong>`);
-  if (nonDeltaCount > 0) metaParts.push(`เหตุการณ์ฐาน/อื่น ${nonDeltaCount.toLocaleString()}`);
-  if (capped) metaParts.push(`แสดง ${MAX_LOLLIPOP_ITEMS} รายการเด่นจาก ${totalDeltas.toLocaleString()}`);
-
-  const legendKinds = ["increase", "decrease", "scheduled"].filter((k) => presentKinds.has(k));
-
-  return (
-    `<section class="panel pad chart-panel">` +
-    `<div class="chart-head split">` +
-    `<h2>แนวโน้มการเปลี่ยนแปลงราคา (%)</h2>` +
-    `<div class="chart-meta">${metaParts.join(" · ")}</div>` +
-    `</div>` +
-    `<svg class="plot plot-timeline" viewBox="0 0 820 214" role="img" aria-label="กราฟแนวโน้มร้อยละการเปลี่ยนแปลงราคา">` +
-    gridParts.join("") +
-    dividers.join("") +
-    `<path class="plot-axis" d="M${left} ${top}V${bottom}"/>` +
-    stems.join("") +
-    xLabels.join("") +
-    `</svg>` +
-    renderLegend(legendKinds) +
-    `</section>`
-  );
+  const ordered = [...groups.values()].sort((a, b) => a.day.localeCompare(b.day) || b.pct - a.pct);
+  const days = [...new Set(ordered.map(group => group.day))];
+  const first = Date.parse(days[0]);
+  const last = Date.parse(days.at(-1));
+  const left = 72, right = 720, top = 32, bottom = 146;
+  const x = day => first === last ? (left + right) / 2 :
+    roundCoord(left + (Date.parse(day) - first) / (last - first) * (right - left));
+  const low = ordered.reduce((min, g) => Math.min(min, g.pct), 0);
+  const high = ordered.reduce((max, g) => Math.max(max, g.pct), 0);
+  const y = pct => roundCoord(bottom - (pct - low) / (high - low) * (bottom - top));
+  const percent = n => (n > 0 ? "+" : "") + n.toLocaleString("th-TH", { maximumSignificantDigits: 6 }) + "%";
+  const ticks = [...new Set([low, 0, high])].map(n =>
+    `<line class="${n === 0 ? "plot-axis" : "plot-grid"}" x1="${left}" y1="${y(n)}" x2="${right}" y2="${y(n)}"/>
+     <text class="plot-text" x="${left - 10}" y="${y(n) + 4}" text-anchor="end">${esc(percent(n))}</text>`).join("");
+  const guides = [-50, 50].filter(n => n > low && n < high).map(n =>
+    `<line class="plot-threshold" x1="${left}" x2="${right}" y1="${y(n)}" y2="${y(n)}" stroke-dasharray="3 5"/>
+     <text class="plot-text" x="${left - 10}" y="${y(n) + 4}" text-anchor="end">${esc(percent(n))}</text>`).join("");
+  const dateTicks = [];
+  let lastTick = -Infinity;
+  for (const day of days) {
+    const pos = x(day);
+    if (day !== days.at(-1) && (pos - lastTick < 130 || right - pos < 130)) continue;
+    dateTicks.push(`<text class="plot-text" x="${pos}" y="173" text-anchor="middle">${esc(formatShortThaiDate(day))}</text>`);
+    lastTick = pos;
+  }
+  const marks = ordered.map(g => {
+    const tip = `${formatShutdownDate(g.day)} · ${label(g.kind)} · ${percent(g.pct)} · ${g.events.length} รายการ`;
+    const isolated = ordered.length <= 6 && ordered.every(other => other === g ||
+      Math.abs(x(other.day) - x(g.day)) > 100 || Math.abs(y(other.pct) - y(g.pct)) > 26);
+    const countLabel = isolated ? `<text class="plot-text" x="${x(g.day)}" y="${y(g.pct) - 12}"
+      text-anchor="middle">${g.events.length} รายการ</text>` : "";
+    return `<g class="plot-hit" tabindex="0" role="button" data-action="open-price-day" data-day="${esc(g.day)}"
+      aria-label="เปิดรายการของวันนั้น · ${esc(tip)}" data-tip="${esc(tip)}">
+      <circle cx="${x(g.day)}" cy="${y(g.pct)}" r="12" fill="transparent"/>
+      ${renderMarkerShape(g.kind, x(g.day), y(g.pct))}${countLabel}</g>`;
+  }).join("");
+  const byDay = new Map();
+  for (const group of ordered) {
+    if (!byDay.has(group.day)) byDay.set(group.day, []);
+    byDay.get(group.day).push(group);
+  }
+  const details = [...byDay].map(([day, dayGroups]) => {
+    const models = new Map();
+    let count = 0;
+    for (const group of dayGroups) {
+      for (const e of group.events) {
+        const key = JSON.stringify([e.vendor, e.model_id]);
+        if (!models.has(key)) models.set(key, {
+          vendor: vendors?.[e.vendor]?.name || e.vendor || "—", model: e.model_id || "—", rows: [],
+        });
+        const context = [formatComponent(e.component), formatTier(e.service_tier),
+          e.region, formatConditionText(e.condition)].filter(Boolean).join(" · ");
+        models.get(key).rows.push(`<td>${esc(formatUnit(e.unit) || "—")}</td>
+          <td class="num">${esc(formatUsd(e.old_amount_usd))}</td><td class="num">${esc(formatUsd(e.new_amount_usd))}</td>
+          <td class="num">${esc(percent(group.pct))}</td><td class="wrap">${esc(context || "—")}</td>
+          <td>${esc(label(group.kind))}</td>`);
+        count++;
+      }
+    }
+    const bodies = [...models.values()].sort((a, b) =>
+      a.vendor.localeCompare(b.vendor) || a.model.localeCompare(b.model)
+    ).map(({ vendor, model, rows }) => {
+      const names = `<td rowspan="${rows.length}">${esc(vendor)}</td>
+        <th scope="rowgroup" rowspan="${rows.length}">${esc(model)}</th>`;
+      return `<tbody>${rows.map((cells, i) => `<tr>${i === 0 ? names : ""}${cells}</tr>`).join("")}</tbody>`;
+    }).join("");
+    const date = esc(formatShutdownDate(day));
+    const group = dayGroups[0];
+    const note = dayGroups.length === 1 ? ` · ${esc(label(group.kind))} <strong>${esc(percent(group.pct))}</strong>` : "";
+    return `<details class="price-change-group" data-day="${esc(day)}"><summary>${date}${note} · ${count.toLocaleString()} รายการ</summary>
+      <div class="grid"><table aria-label="การเปลี่ยนราคา ${date}"><thead><tr>
+        <th scope="col">ค่าย</th><th scope="col">Model ID</th><th scope="col">หน่วย</th>
+        <th scope="col" class="num">ราคาเดิม</th><th scope="col" class="num">ราคาใหม่</th>
+        <th scope="col" class="num">เปลี่ยนแปลง (%)</th><th scope="col">เงื่อนไขราคา</th><th scope="col">เหตุการณ์</th>
+      </tr></thead>${bodies}</table></div></details>`;
+  }).join("");
+  const scheduled = deltaItems.filter(item => item.event.event === "scheduled").length;
+  const observed = deltaItems.length - scheduled;
+  const unknown = allEvents.filter(e => e.event === "scheduled" && !Number.isFinite(resolveDeltaPct(e))).length;
+  const summary = [`ตรวจพบการขึ้นหรือลงแล้ว ${observed} รายการ`, `ประกาศล่วงหน้าที่ระบุการเปลี่ยนแปลงได้ ${scheduled} รายการ`];
+  if (unknown) summary.push(`ประกาศที่ยังคำนวณเปอร์เซ็นต์ไม่ได้ ${unknown} รายการ`);
+  return `<section class="panel pad chart-panel"><h2>แนวโน้มการเปลี่ยนแปลงราคา (%)</h2>
+    <p>${summary.join(" · ")}</p>
+    <svg class="plot plot-timeline" viewBox="0 0 800 185" role="group" aria-label="เปอร์เซ็นต์การเปลี่ยนราคาตามวันที่">
+      ${ticks}${guides}${marks}${dateTicks.join("")}</svg>
+    ${renderLegend([...new Set(ordered.map(g => g.kind))])}
+    <p>กดจุดเพื่อดูรายการของวันนั้น · ประกาศล่วงหน้าใช้วันที่มีผลเมื่อระบุไว้ ส่วนราคาที่เปลี่ยนแล้วใช้วันที่ตรวจพบ</p>
+    ${details}</section>`;
 }
 
 function topCounts(map, limit = 3) {
@@ -731,7 +454,7 @@ export function renderEventsTimelineChart(events, { vendors = {} } = {}) {
   }
 
   if (deltaItems.length > 0) {
-    return renderDeltaLollipopChart(deltaItems, events, vendors);
+    return renderPriceChangeGroups(deltaItems, events, vendors);
   }
   return renderDailyActivityChart(events, vendors);
 }

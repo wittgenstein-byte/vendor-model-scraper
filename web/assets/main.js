@@ -26,6 +26,15 @@ const VIEWS = Object.freeze({
 
 const $ = (id) => document.getElementById(id);
 
+$("nav-toggle").addEventListener("click", event => {
+  const sidebar = $("sidebar");
+  sidebar.hidden = !sidebar.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!sidebar.hidden));
+  const label = sidebar.hidden ? "แสดงเมนู" : "ซ่อนเมนู";
+  event.currentTarget.setAttribute("aria-label", label);
+  event.currentTarget.title = label;
+});
+
 const store = createStore();
 const api = createCatalogApi();
 mountTooltip($("tooltip"));
@@ -162,6 +171,53 @@ function renderChrome(state) {
   if (alertEl) alertEl.innerHTML = renderAlerts(state);
 }
 
+let historyRequest;
+
+function syncPriceHistory(state, refs) {
+  const key = JSON.stringify([state.page, refs]);
+  if (historyRequest?.key === key && historyRequest.catalog === state.catalog) {
+    return historyRequest.result;
+  }
+  historyRequest?.controller.abort();
+  historyRequest = null;
+  if (!refs.length) return null;
+
+  const request = {
+    key, catalog: state.catalog, controller: new AbortController(), result: null,
+  };
+  historyRequest = request;
+  const signal = request.controller.signal;
+  if (state.page === "events") {
+    api.fetchPriceCandidates(refs, signal).then(
+      result => {
+        if (historyRequest !== request) return;
+        request.candidates = result;
+        renderApp();
+      },
+      error => {
+        if (historyRequest !== request || error?.name === "AbortError") return;
+        request.candidates = { error: true };
+        renderApp();
+      },
+    );
+  }
+  const response = refs.length === 1 ? api.fetchPriceHistory(refs[0], signal) :
+    Promise.all(refs.map(ref => api.fetchPriceHistory(ref, signal, true)));
+  response.then(
+    (result) => {
+      if (historyRequest !== request) return;
+      request.result = result;
+      renderApp();
+    },
+    (error) => {
+      if (historyRequest !== request || error?.name === "AbortError") return;
+      request.result = { error: true };
+      renderApp();
+    },
+  );
+  return null;
+}
+
 function renderApp() {
   const state = store.get();
   renderChrome(state);
@@ -183,6 +239,11 @@ function renderApp() {
   store.ensureVisibleCols(MODEL_COLUMNS);
   const tableList = [];
   const ctx = buildRenderContext(state.catalog, tableList);
+  const refs = state.page === "detail" ? [state.params] :
+    state.page === "events" ? state.filters.historyModels || [] : [];
+  ctx.historyRefs = refs.filter(ref => ctx.modelsByKey.has(ref));
+  ctx.priceHistory = syncPriceHistory(state, ctx.historyRefs);
+  ctx.candidates = historyRequest?.candidates;
   const viewFn = VIEWS[state.page] || VIEWS.home;
 
   let result;
@@ -290,6 +351,26 @@ async function handleRefresh() {
   }
 }
 
+function openPriceDay(point) {
+  const groups = point.closest(".chart-panel").querySelectorAll(".price-change-group");
+  let first;
+  for (const group of groups) {
+    group.open = group.dataset.day === point.dataset.day;
+    if (group.open && !first) first = group.querySelector("summary");
+  }
+  first?.focus({ preventScroll: true });
+  first?.scrollIntoView({ block: "start" });
+}
+
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "Enter" && ev.key !== " ") return;
+  const point = ev.target.closest?.('[data-action="open-price-day"]');
+  if (point) {
+    ev.preventDefault();
+    openPriceDay(point);
+  }
+});
+
 document.addEventListener("click", (ev) => {
   const btn = ev.target.closest?.("[data-action]");
   if (!btn) {
@@ -298,6 +379,10 @@ document.addEventListener("click", (ev) => {
     return;
   }
   const { action, key } = btn.dataset;
+  if (action === "open-price-day") {
+    openPriceDay(btn);
+    return;
+  }
   if (action === "retry-load") {
     store.setActionError(null);
     store.setLoadError(null);
@@ -306,6 +391,11 @@ document.addEventListener("click", (ev) => {
     return;
   }
   const state = store.get();
+  if (action === "remove-history-model") {
+    store.setFilter("historyModels", state.filters.historyModels.filter(ref => ref !== key));
+    renderApp();
+    return;
+  }
   if (action === "overview-insight" || action === "overview-page") {
     if (action === "overview-insight") {
       store.setFilter("insight", state.filters.insight === key ? "" : key);
@@ -334,7 +424,18 @@ document.addEventListener("click", (ev) => {
 document.addEventListener("change", (ev) => {
   const el = ev.target;
   if (el.dataset?.filter) {
-    store.setFilter(el.dataset.filter, el.value);
+    if (el.dataset.filter === "historyModel") {
+      if (!el.value) return;
+      const refs = store.get().filters.historyModels || [];
+      store.setFilter("historyModels", [...new Set([...refs, el.value])]);
+    } else {
+      store.setFilter(el.dataset.filter, el.value);
+      const state = store.get();
+      if (state.page === "events" && el.dataset.filter === "vendor" && el.value && state.filters.model_id &&
+          !state.catalog.events.some(e => e.vendor === el.value && e.model_id === state.filters.model_id)) {
+        store.setFilter("model_id", "");
+      }
+    }
     if (store.get().page === "home") {
       if (el.dataset.filter === "vendor") renderChrome(store.get());
       patchOverviewResults();

@@ -1,6 +1,6 @@
 import { renderIsolated } from "../components/boundary.js";
 import { buildRow, cell, deprecationCell, fieldCell } from "../components/cells.js";
-import { renderPriceChart } from "../components/chart.js";
+import { renderModelPriceHistory } from "../components/price-history.js";
 import { renderTable } from "../components/table.js";
 import { DEPRECATION_FIELDS, FIELD_DESCRIPTIONS, FIELD_NAMES } from "../constants.js";
 import {
@@ -17,6 +17,7 @@ import {
   renderEvidenceLink,
   tag,
 } from "../format.js";
+import { resolveReferenceDay } from "../schema.js";
 import { icon } from "../icons.js";
 import { renderEventsTable } from "./events.js";
 
@@ -273,7 +274,9 @@ export function renderDetailView(state, ctx) {
   const pricesHtml = renderIsolated(
     "ราคาและเงื่อนไข",
     () => {
-      const allPrices = m.prices.flatMap((p) => [p, ...(p.choices || [])]);
+      const day = resolveReferenceDay(db, ctx.nowMs);
+      const allPrices = m.prices.flatMap((p) => [p, ...(p.choices || [])])
+        .filter((p) => !p.effective_from || p.effective_from <= day);
       const hasBasis = allPrices.some((p) => normalizeEvidenceList(p?.basis_evidence).length > 0);
       const pkeys = [
         "component",
@@ -345,21 +348,28 @@ export function renderDetailView(state, ctx) {
     { onError: ctx.onError },
   );
 
-  const modelEvents = () => db.events.filter((e) => refKey(e) === state.params);
-  const chartHtml = renderIsolated(
-    "ประวัติราคา (USD)",
-    () => renderPriceChart(modelEvents(), { filters: state.filters, vendors: db.vendors }),
-    { onError: ctx.onError },
-  );
+  const modelEvents = db.events.filter((e) => refKey(e) === state.params);
+  const scheduled = modelEvents.filter((e) => e.event === "scheduled");
+  const actual = modelEvents.filter((e) => e.event !== "scheduled");
+  const history = renderModelPriceHistory(ctx.priceHistory, state.filters, ctx.domainsOf(m.vendor));
+  const schedulesHtml = scheduled.length
+    ? renderIsolated(
+        "ประกาศราคาล่วงหน้า",
+        () => renderEventsTable(scheduled, m.vendor, ctx, {
+          id: "scheduled-prices", title: "ประกาศราคาล่วงหน้า",
+        }),
+        { onError: ctx.onError },
+      )
+    : "";
   const eventsHtml = renderIsolated(
     "เหตุการณ์ราคา",
-    () => renderEventsTable(modelEvents(), m.vendor, ctx),
+    () => renderEventsTable(actual, m.vendor, ctx),
     { onError: ctx.onError },
   );
 
   return {
     titleHtml,
     eyebrowHtml,
-    bodyHtml: ribbonHtml + specsHtml + chartHtml + pricesHtml + eventsHtml,
+    bodyHtml: ribbonHtml + specsHtml + pricesHtml + history + schedulesHtml + eventsHtml,
   };
 }

@@ -1,6 +1,6 @@
 vendor: deepseek
 display_name: DeepSeek API
-enabled: false
+enabled: true
 official_domains: [api-docs.deepseek.com]
 token_abbrev_base: 1024
 not_published: [max_input_tokens, knowledge_cutoff]

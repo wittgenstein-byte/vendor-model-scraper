@@ -1,8 +1,11 @@
 import json
 import threading
+from collections import Counter
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -10,7 +13,36 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.app import Busy, database, run
 from core.history import latest
+from core.models import active, identity
 from core.sources import ROOT, read_raw, trusted, vendors
+
+PRICE_SNAPSHOTS = """
+    SELECT s.model, s.vendor, s.model_id, r.run_id, r.started, CASE WHEN r.trigger='fixture' THEN (
+        SELECT MAX(f.fetched_at) FROM source_fetches f
+        WHERE f.run_id=r.run_id AND f.vendor=r.vendor AND f.sha IS NOT NULL
+    ) ELSE r.started END AS observed_at
+    FROM snapshots s JOIN runs r USING (run_id,vendor)
+    WHERE r.status='success'
+"""
+
+
+def observed_prices(row):
+    at = row["observed_at"]
+    if not at:
+        return
+    model = json.loads(row["model"])
+    if model.get("prices_status") != "ok" or any(
+        message.startswith(("V-01 ", "V-02 ", "V-13 ", "V-12 "))
+        for message in model.get("validation", {}).get("messages", [])
+    ):
+        return
+    seen = set()
+    for price in sorted(model["prices"], key=lambda p: p.get("effective_from") or ""):
+        if price.get("status") == "ok" and active(price, at[:10]):
+            key = identity(price)
+            if key not in seen:
+                seen.add(key)
+                yield key, price
 
 
 def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
@@ -105,6 +137,75 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
             return read_raw(root, sha)
         except (OSError, ValueError, EOFError):
             raise HTTPException(404, "ต้นฉบับหมดอายุหรือไม่ผ่านการตรวจสอบ")
+
+    @app.get("/price-history")
+    def price_history(vendor: str, model_id: str, by_round: bool = False):
+        if vendor not in configs:
+            raise HTTPException(404)
+        series = {}
+        bangkok = timezone(timedelta(hours=7))
+        with database(root) as db:
+            for row in db.execute(
+                PRICE_SNAPSHOTS + " AND s.vendor=? AND s.model_id=? ORDER BY observed_at, r.started",
+                (vendor, model_id),
+            ):
+                at = row["observed_at"]
+                if not at:
+                    continue
+                day = datetime.fromisoformat(at).astimezone(bangkok).date().isoformat()
+                for key, price in observed_prices(row):
+                    entry = series.setdefault(
+                        key,
+                        dict(
+                            key=key,
+                            **{
+                                field: price.get(field)
+                                for field in ("component", "service_tier", "unit", "region", "condition")
+                            },
+                        ),
+                    )
+                    if by_round:
+                        entry.setdefault("rounds", {})[row["run_id"]] = price["amount_usd"]
+                    else:
+                        entry.setdefault("days", {})[day] = {
+                            "amount_usd": price["amount_usd"],
+                            "evidence": price.get("evidence"),
+                        }
+        return {"series": list(series.values())}
+
+    @app.get("/price-candidates")
+    def price_candidates(ref: Annotated[list[str], Query()]):
+        selected = set(ref)
+        common = None
+        counts = Counter()
+        with database(root) as db:
+            db.execute("BEGIN")
+            for model_ref in sorted(selected):
+                vendor, _, model_id = model_ref.partition("/")
+                if vendor not in configs or not model_id:
+                    raise HTTPException(404)
+                rows = db.execute(PRICE_SNAPSHOTS + " AND s.vendor=? AND s.model_id=?", (vendor, model_id))
+                matched = {}
+                for row in rows:
+                    rid = row["run_id"]
+                    if common is not None and rid not in common:
+                        continue
+                    keys = {key for key, _ in observed_prices(row)}
+                    if common is not None:
+                        keys &= common[rid]
+                    if keys:
+                        matched[rid] = keys
+                common = matched
+                if not common:
+                    return {"counts": {}}
+            for rid, keys in (common or {}).items():
+                for row in db.execute(PRICE_SNAPSHOTS + " AND s.run_id=?", (rid,)):
+                    candidate = f"{row['vendor']}/{row['model_id']}"
+                    if row["vendor"] in configs and candidate not in selected and any(
+                        key in keys for key, _ in observed_prices(row)
+                    ):
+                        counts[candidate] += 1
+        return {"counts": counts}
 
     @app.get("/catalog")
     def catalog():

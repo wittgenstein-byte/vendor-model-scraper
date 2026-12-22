@@ -3,7 +3,7 @@ import { buildRow, cell, cutoffCell, deprecationCell } from "../components/cells
 import { matchesFilters, renderFilterBar, renderSelect } from "../components/filters.js";
 import { renderTable } from "../components/table.js";
 import { DEPRECATION_FIELDS, FIELD_NAMES } from "../constants.js";
-import { formatFieldValue } from "../format.js";
+import { label, formatFieldValue } from "../format.js";
 
 function renderChangesKpi(changes) {
   const models = new Set();
@@ -97,6 +97,11 @@ export function renderChangesView(state, ctx) {
             },
             ctx,
           );
+          if (r.field === "lifecycle") {
+            for (const key of ["old_value", "new_value"]) {
+              if (typeof r[key] === "string") row.cells[key].display = label(r[key]);
+            }
+          }
           if (r.old_value && typeof r.old_value === "object") {
             const formatted = formatFieldValue(r.field, r.old_value);
             row.cells.old_value = cell(
