@@ -9,6 +9,7 @@ import {
   TIME_WINDOW_NAMES,
   UNIT_NAMES,
 } from "./constants.js";
+import { icon } from "./icons.js";
 
 const THAI_DATE = new Intl.DateTimeFormat("th-TH", {
   timeZone: "Asia/Bangkok",
@@ -81,6 +82,38 @@ export function money(value) {
   return MONEY.format(Number(value));
 }
 
+export function formatUsd(value) {
+  if (value == null || value === "") return "—";
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value);
+  return "$" + money(num);
+}
+
+export function formatDeltaPct(value, { decimals = 1, arrow = true } = {}) {
+  if (value == null || value === "") return "";
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "";
+  const fixed = Math.abs(num).toFixed(decimals);
+  if (num > 0) return `+${fixed}%${arrow ? " ↑" : ""}`;
+  if (num < 0) return `-${fixed}%${arrow ? " ↓" : ""}`;
+  return `${fixed}%`;
+}
+
+export function formatDeltaHtml(value, { decimals = 1 } = {}) {
+  const num = value == null || value === "" ? NaN : Number(value);
+  if (!Number.isFinite(num)) return "";
+  if (num === 0) return `<span class="muted">${esc(formatDeltaPct(0, { decimals, arrow: false }))}</span>`;
+  const cls = num > 0 ? "up" : "down";
+  return `<span class="${cls}">${esc(formatDeltaPct(num, { decimals, arrow: true }))}</span>`;
+}
+
+export function formatShortThaiDate(input) {
+  const ymd = typeof input === "string" && /^\d{4}-\d{2}(?:-\d{2})?$/.test(input)
+    ? input
+    : toThaiYmd(input);
+  return ymd ? formatShutdownDate(ymd) : "—";
+}
+
 export function tag(status) {
   return `<span class="tag ${esc(status)}">${esc(label(status))}</span>`;
 }
@@ -97,8 +130,202 @@ export function detailHash(model) {
   return "#detail/" + encodeURIComponent(refKey(model));
 }
 
-export function detailsLink(model) {
-  return `<a class="detail" href="${detailHash(model)}">ดู ›</a> `;
+function actionLink(cls, symbol, href, label, tip = label, newTab = true) {
+  const attrs = newTab ? ' target="_blank" rel="noopener noreferrer"' : "";
+  return `<a class="model-action ${cls}" href="${esc(href)}" aria-label="${esc(label)}" data-tip="${esc(tip)}"${attrs}>${icon(symbol, { size: 15 })}</a>`;
+}
+
+function detailsLink(model) {
+  const label = `ดูรายละเอียด ${model.model_id} ในระบบ`;
+  return actionLink("detail", "table-2", detailHash(model), label, label, false);
+}
+
+const UNSAFE_PAGE_CHARS = /[\s\\\x00-\x1f\x7f]/;
+const UNSAFE_PAGE_ENCODED = /%2e|%2f|%5c|%00/i;
+const BAD_PAGE_EXTENSIONS = [".md", ".markdown", ".txt", ".json", ".yaml", ".yml", ".xml"];
+const BAD_PAGE_SEGMENTS = new Set([
+  "pricing",
+  "deprecations",
+  "changelog",
+  "updates",
+  "llms.txt",
+  "chat",
+  "playground",
+  "login",
+  "signin",
+  "auth",
+]);
+const SAFE_FRAGMENT_RE = /^#[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function validateOfficialHtmlUrl(rawUrl, allowedDomains, { allowFragment = false, requireFragment = false } = {}) {
+  if (typeof rawUrl !== "string" || !rawUrl) return null;
+  if (UNSAFE_PAGE_CHARS.test(rawUrl) || !rawUrl.startsWith("https://")) return null;
+  const beforeHash = rawUrl.split("#", 1)[0];
+  if (beforeHash.includes("?")) return null;
+  if (UNSAFE_PAGE_ENCODED.test(beforeHash)) return null;
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  const allowed = Array.isArray(allowedDomains) && allowedDomains.includes(url.hostname);
+  if (url.protocol !== "https:" || url.username || url.password || url.port || url.search || !allowed) {
+    return null;
+  }
+  if (rawUrl.includes("://") && /:[0-9]+\//.test(beforeHash.slice(8).split("/", 1)[0] + "/")) {
+    return null;
+  }
+  const rawAfterScheme = beforeHash.slice("https://".length);
+  const slashIdx = rawAfterScheme.indexOf("/");
+  if (slashIdx === -1) return null;
+  const rawNetloc = rawAfterScheme.slice(0, slashIdx);
+  if (rawNetloc.includes("@") || rawNetloc.includes(":")) return null;
+  const rawPath = rawAfterScheme.slice(slashIdx);
+  if (rawPath.includes("//") || rawPath.includes("/./") || rawPath.includes("/../") || rawPath.endsWith("/..") || rawPath.endsWith("/.")) {
+    return null;
+  }
+  const lowPath = rawPath.toLowerCase();
+  if (lowPath === "/" || lowPath.startsWith("/v1/") || lowPath.startsWith("/api/v1/") || lowPath === "/v1" || lowPath === "/api/v1") {
+    return null;
+  }
+  if (BAD_PAGE_EXTENSIONS.some((ext) => lowPath.endsWith(ext))) return null;
+  const segments = rawPath.split("/").filter(Boolean);
+  if (!segments.length || segments.some((seg) => seg === "." || seg === ".." || BAD_PAGE_SEGMENTS.has(seg.toLowerCase()))) {
+    return null;
+  }
+  if (url.hash) {
+    if (!allowFragment || url.hash.includes(":~:") || !SAFE_FRAGMENT_RE.test(url.hash)) {
+      return null;
+    }
+  } else if (requireFragment) {
+    return null;
+  }
+  return url;
+}
+
+export function resolveModelPage(modelPage, allowedDomains = []) {
+  if (!modelPage || typeof modelPage !== "object" || Array.isArray(modelPage)) return null;
+  if (modelPage.kind !== "page" && modelPage.kind !== "section") return null;
+  const isSection = modelPage.kind === "section";
+  const url = validateOfficialHtmlUrl(modelPage.url, allowedDomains, {
+    allowFragment: isSection,
+    requireFragment: isSection,
+  });
+  if (!url) return null;
+  return {
+    href: url.href,
+    host: url.hostname,
+    kind: modelPage.kind,
+    basis: typeof modelPage.basis === "string" ? modelPage.basis : "",
+  };
+}
+
+function modelDestination(model, domains) {
+  const page = resolveModelPage(model.model_page, domains);
+  if (page) {
+    const what = page.kind === "section" ? "หัวข้อเฉพาะรุ่น" : "หน้าโมเดล";
+    const label = `เปิด${what} ${model.model_id} บน ${page.host} ในแท็บใหม่`;
+    return actionLink("model-page", "external-link", page.href, label, label + "\n" + page.href);
+  }
+
+  // A shared index is a separate action, never a substitute model page.
+  const index = model.model_index;
+  if (model.model_page || !index || !["model_id", "display_name"].includes(index.field)) return "";
+  const proof = model.provenance?.model_id;
+  const term = model[index.field];
+  if (typeof term !== "string" || !term || !proof?.excerpt?.includes?.(term)) return "";
+  const base = index.url;
+  if (typeof base !== "string" || proof.source_url !== base + ".md") return "";
+  if (!/^https:\/\/[a-z0-9.-]+\/(?:[\w-]+\/)*[\w-]+$/.test(base)) return "";
+  if (!URL.canParse(base)) return "";
+  const url = new URL(base);
+  if (!domains.includes(url.hostname)) return "";
+  const label = `ค้นหา ${term} ในเอกสารรวมของ ${url.hostname} ในแท็บใหม่`;
+  const href = base + "#:~:text=" + encodeURIComponent(term);
+  return actionLink("model-index", "search", href, label, label + "\n" + base);
+}
+
+function missingSource() {
+  return '<small class="muted">ไม่มีลิงก์หลักฐาน</small>';
+}
+
+function buildEvidenceAnchor(evidence, allowedDomains) {
+  if (!evidence || !evidence.source_url) return { state: "missing" };
+  if (typeof evidence.source_url !== "string" || UNSAFE_PAGE_CHARS.test(evidence.source_url)) {
+    return { state: "invalid" };
+  }
+  let url;
+  try {
+    url = new URL(evidence.source_url);
+  } catch {
+    return { state: "invalid" };
+  }
+  const allowed = Array.isArray(allowedDomains) && allowedDomains.includes(url.hostname);
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !allowed) {
+    return { state: "invalid" };
+  }
+  if (evidence.anchor) {
+    url.hash = evidence.anchor;
+  } else if (evidence.excerpt) {
+    url.hash = ":~:text=" + encodeURIComponent(String(evidence.excerpt).slice(0, 100));
+  }
+  return { state: "ok", url };
+}
+
+function evidenceTooltip(url, evidence, extraTip = "") {
+  return [
+    url.hostname,
+    evidence.locator,
+    evidence.excerpt,
+    extraTip,
+    formatThaiDate(evidence.fetched_at),
+    evidence.method,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function renderEvidenceAction(
+  evidence, allowedDomains = [],
+  { labelText = "หลักฐาน", subject = "" } = {},
+) {
+  const checked = buildEvidenceAnchor(evidence, allowedDomains);
+  if (checked.state === "missing") return evidence ? missingSource() : "";
+  if (checked.state === "invalid") return missingSource();
+  const label = `${labelText}ของ ${subject} · เปิดในแท็บใหม่`;
+  const tip = label + "\n" + evidenceTooltip(checked.url, evidence);
+  return actionLink("ref ref-action", "shield-check", checked.url.href, label, tip);
+}
+
+export function renderModelIdentity(
+  model,
+  fieldKey,
+  allowedDomains = [],
+  { includeDetail = false, codeWrap = false, showName = false, display,
+    evidence = model.provenance?.[fieldKey], proofLabel = "หลักฐาน" } = {},
+) {
+  const value = display ?? model[fieldKey] ?? model.model_id ?? "";
+  const name = model.display_name || model.model_id;
+  const text = codeWrap ? `<code>${esc(value)}</code>` : esc(value);
+  const copy = showName
+    ? `<span class="overview-model">${esc(name)}</span><small class="overview-note">${text}</small>`
+    : text;
+  const actions = [
+    modelDestination(model, allowedDomains),
+    includeDetail ? detailsLink(model) : "",
+    renderEvidenceAction(evidence, allowedDomains, {
+      labelText: proofLabel, subject: String(value),
+    }),
+  ].join("");
+  return `<span class="identity-cell"><span class="model-plain">${copy}</span>` +
+    (actions ? `<span class="identity-actions">${actions}</span>` : "") + "</span>";
+}
+
+export function renderReplacement(id, target, evidence, domains) {
+  return renderModelIdentity(target || { model_id: id }, "model_id", domains, {
+    includeDetail: Boolean(target), evidence: evidence || null, proofLabel: "หลักฐานประกาศ",
+  });
 }
 
 export function explainValidation(messages) {
@@ -118,37 +345,12 @@ export function explainValidation(messages) {
 }
 
 export function renderEvidenceLink(value, evidence, allowedDomains = [], extraTip = "") {
-  if (!evidence || !evidence.source_url) return esc(value);
-  let url;
-  try {
-    url = new URL(evidence.source_url);
-  } catch {
-    return esc(value);
+  const checked = buildEvidenceAnchor(evidence, allowedDomains);
+  if (checked.state !== "ok") {
+    return esc(value) + (evidence ? " " + missingSource() : "");
   }
-  const allowed = Array.isArray(allowedDomains) && allowedDomains.includes(url.hostname);
-  if (url.protocol !== "https:" || url.username || url.password || url.port || !allowed) {
-    return muted("parse_failed");
-  }
-  if (evidence.anchor) {
-    url.hash = evidence.anchor;
-  } else if (evidence.excerpt) {
-    url.hash = ":~:text=" + encodeURIComponent(String(evidence.excerpt).slice(0, 100));
-  }
-  const tip = [
-    url.hostname,
-    evidence.locator,
-    evidence.excerpt,
-    extraTip,
-    formatThaiDate(evidence.fetched_at),
-    evidence.method,
-  ]
-    .filter(Boolean)
-    .join("\n");
-  const attrs = ' target="_blank" rel="noopener noreferrer"';
-  const raw = evidence.raw_sha256
-    ? `<a class="raw" title="ดูต้นฉบับที่บันทึกไว้" aria-label="ดูต้นฉบับที่บันทึกไว้" href="/raw/${encodeURIComponent(evidence.raw_sha256)}"${attrs}>▤</a>`
-    : "";
-  return `<a class="ref" data-tip="${esc(tip)}" href="${esc(url.href)}"${attrs}>${esc(value)}</a>${raw}`;
+  const tip = evidenceTooltip(checked.url, evidence, extraTip);
+  return `<a class="ref" data-tip="${esc(tip)}" href="${esc(checked.url.href)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>`;
 }
 
 export function normalizeEvidenceList(evidence) {
@@ -332,6 +534,19 @@ export function formatConditionText(cond, { compact = false } = {}) {
   if (typeof cond !== "object") return String(cond);
   const { primary, notes } = formatConditionParts(cond, { compact });
   return [...primary, ...notes].map((item) => item.text).join(" · ");
+}
+
+export function formatSeriesLabel(item) {
+  if (!item || typeof item !== "object") return "";
+  return [
+    formatComponent(item.component),
+    formatTier(item.service_tier),
+    formatUnit(item.unit),
+    formatRegion(item.region),
+    formatConditionText(item.condition, { compact: true }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function formatConditionHtml(cond, evidence, allowedDomains = [], basisEvidence = null) {

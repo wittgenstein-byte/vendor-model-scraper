@@ -391,12 +391,11 @@ def grade(m):
     )
 
 
-def merge(config, fragments, failed, root, documents, day, failures=None):
+def merge(config, fragments, failed, documents, day, failures=None):
     """Only catalog rows create models. A fragment never gives a parser write access."""
     by_id = defaultdict(list)
     for f in fragments:
         by_id[f["model_id"]].append(f)
-    cache = {}
     failures = failures or {}
     result = []
     deprecation_fields = dict.fromkeys(
@@ -411,7 +410,7 @@ def merge(config, fragments, failed, root, documents, day, failures=None):
         issues = []
 
         def verified(e, issues=issues):
-            error = evidence_error(e, config, root, documents, cache)
+            error = evidence_error(e, config, documents)
             if error:
                 issues.append(
                     {

@@ -8,11 +8,23 @@ function asObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 
+function normalizeModelPage(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  if (typeof raw.url !== "string" || !raw.url) return null;
+  if (raw.kind !== "page" && raw.kind !== "section") return null;
+  return {
+    url: raw.url,
+    kind: raw.kind,
+    basis: typeof raw.basis === "string" ? raw.basis : "",
+  };
+}
+
 export function normalizeModel(raw) {
   if (!raw || typeof raw !== "object") return null;
   const validation = asObject(raw.validation);
   return {
     ...raw,
+    model_page: normalizeModelPage(raw.model_page),
     provenance: asObject(raw.provenance),
     prices: asArray(raw.prices),
     validation: {
@@ -32,6 +44,7 @@ export function normalizeCatalog(raw) {
       name: typeof entry.name === "string" ? entry.name : slug,
       domains: asArray(entry.domains),
       scope: asObject(entry.scope),
+      catalog_page: typeof entry.catalog_page === "string" ? entry.catalog_page : null,
       last: entry.last && typeof entry.last === "object" ? entry.last : null,
     };
   }

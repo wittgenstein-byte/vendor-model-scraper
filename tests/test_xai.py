@@ -7,6 +7,7 @@ from dataclasses import replace
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
+from source_bodies import capture_body, source_text
 
 from adapters.xai import parse
 from core.app import database, run
@@ -18,12 +19,12 @@ from core.sources import (
     Document,
     Replay,
     Unavailable,
-    archive,
-    read_raw,
     vendors,
 )
 from scripts.acceptance import build, csv_read
 from web.app import create_app
+
+capture_documents = True
 
 FIXTURE_DIR = ROOT / "tests/fixtures/xai"
 
@@ -33,10 +34,9 @@ def enabled_xai_config():
     return {"xai": {**cfg, "enabled": True}}
 
 
-def test_xai_disabled_by_default_pure_and_secret_free():
-    assert "xai" not in vendors()
-    cfg = vendors(include_disabled=True)["xai"]
-    assert cfg["enabled"] is False
+def test_xai_config_pure_and_secret_free():
+    cfg = vendors()["xai"]
+    assert cfg["enabled"] is True
     assert cfg["official_domains"] == ["docs.grok.com"]
     assert cfg["pricing_scope"] == {
         "tier": "standard",
@@ -255,14 +255,14 @@ def test_xai_phase0_replay_specs_pricing_and_evidence(tmp_path):
             for proof in m["provenance"].values():
                 assert proof["source_url"].startswith("https://docs.grok.com/")
                 assert len(proof["excerpt"]) <= 300
-                assert proof["excerpt"] in read_raw(root, proof["raw_sha256"])
+                assert proof["excerpt"] in source_text(proof["raw_sha256"])
             for p in m["prices"]:
                 for key in ("evidence", "basis_evidence"):
                     if key in p:
                         ev = p[key]
                         assert ev["source_url"].startswith("https://docs.grok.com/")
                         assert len(ev["excerpt"]) <= 300
-                        assert ev["excerpt"] in read_raw(root, ev["raw_sha256"])
+                        assert ev["excerpt"] in source_text(ev["raw_sha256"])
 
         # Only /developers/ and /llms.txt URLs were fetched
         fetched_urls = [
@@ -360,7 +360,7 @@ def test_reasoning_effort_conflict_dual_provenance_and_wrong_detail(tmp_path):
     class ConflictReplay(Replay):
         def get(self, source, url, ids=()):
             if url in extra_details:
-                sha, text, _ = archive(self.root, extra_details[url].encode("utf-8"))
+                sha, text, _ = capture_body(extra_details[url].encode("utf-8"))
                 self.record(
                     {
                         "source": source["id"],
@@ -381,7 +381,7 @@ def test_reasoning_effort_conflict_dual_provenance_and_wrong_detail(tmp_path):
                     "\n- [Grok 4.5](https://docs.grok.com/developers/models/grok-4.5.md)"
                     "\n- [Grok 4.6](https://docs.grok.com/developers/models/grok-4.6.md)\n"
                 )
-                sha, text, _ = archive(self.root, (doc.text + extra).encode("utf-8"))
+                sha, text, _ = capture_body((doc.text + extra).encode("utf-8"))
                 return replace(doc, sha=sha, text=text)
             return doc
 
@@ -409,7 +409,7 @@ def test_reasoning_effort_conflict_dual_provenance_and_wrong_detail(tmp_path):
             assert by_url[guide_url]["value"]["levels"] == expected_guide_levels
             for choice in r["choices"]:
                 ev = choice["evidence"]
-                assert ev["excerpt"] in read_raw(root, ev["raw_sha256"])
+                assert ev["excerpt"] in source_text(ev["raw_sha256"])
             assert "W reasoning ข้อมูลขัดกัน" in models[mid]["validation"]["messages"]
             # Exact context window from detail supersedes approximate table value without conflict
             assert models[mid]["context_window"]["status"] == "ok"
@@ -457,8 +457,8 @@ def test_retired_and_redirected_models_srs_3_7(tmp_path):
         "| grok-4.3 (< 200k prompt tokens) | 1M | $1.25 | $0.20 | $2.50 |\n"
     )
 
-    sha_m, raw_m, _ = archive(tmp_path, synthetic_models.encode("utf-8"))
-    sha_d, raw_d, _ = archive(tmp_path, synthetic_dep.encode("utf-8"))
+    sha_m, raw_m, _ = capture_body(synthetic_models.encode("utf-8"))
+    sha_d, raw_d, _ = capture_body(synthetic_dep.encode("utf-8"))
     at = "2026-12-18T04:13:20+00:00"
     m_url = "https://docs.grok.com/developers/models.md"
     m_doc = Document(m_url, "http_markdown", raw_m, at, sha_m)
@@ -472,8 +472,7 @@ def test_retired_and_redirected_models_srs_3_7(tmp_path):
             cfg,
             rows,
             {},
-            tmp_path,
-            {(sha_m, m_url, at, "http_markdown"), (sha_d, dep_url, at, "http_markdown")},
+            {(sha_m, m_url, at, "http_markdown"): source_text(sha_m), (sha_d, dep_url, at, "http_markdown"): source_text(sha_d)},
             "2026-12-18",
         )
     }
@@ -491,7 +490,7 @@ def test_retired_and_redirected_models_srs_3_7(tmp_path):
     assert g3["provenance"]["replacement_models"][0]["model_id"] == "grok-4.3"
     assert (
         g3["provenance"]["replacement_models"][0]["evidence"]["excerpt"]
-        in read_raw(tmp_path, sha_d)
+        in source_text(sha_d)
     )
 
     # Routing-only without shutdown date or recommendation -> NOT fabricated per §3.7
@@ -504,7 +503,7 @@ def test_retired_and_redirected_models_srs_3_7(tmp_path):
 def test_fr09_invalid_evidence_downgrades_to_parse_failed(tmp_path):
     cfg = enabled_xai_config()["xai"]
     url = "https://docs.grok.com/developers/models.md"
-    sha, _, _ = archive(tmp_path, b"| grok-4.7 (< 200k prompt tokens) | 500k | $2.00 | $0.50 | $6.00 |\n")
+    sha, _, _ = capture_body(b"| grok-4.7 (< 200k prompt tokens) | 500k | $2.00 | $0.50 | $6.00 |\n")
     at = "2026-12-18T04:13:20+00:00"
     good = {
         "source_url": url,
@@ -514,7 +513,7 @@ def test_fr09_invalid_evidence_downgrades_to_parse_failed(tmp_path):
         "excerpt": "| grok-4.7 (< 200k prompt tokens) | 500k | $2.00 | $0.50 | $6.00 |",
         "raw_sha256": sha,
     }
-    docs = {(sha, url, at, "http_markdown")}
+    docs = {(sha, url, at, "http_markdown"): source_text(sha)}
 
     for bad_proof in (
         None,
@@ -563,7 +562,7 @@ def test_fr09_invalid_evidence_downgrades_to_parse_failed(tmp_path):
                 },
             ],
         }
-        m = merge(cfg, [row], {}, tmp_path, docs, "2026-12-18")[0]
+        m = merge(cfg, [row], {}, docs, "2026-12-18")[0]
         assert m["context_window"] == {"status": "parse_failed"}
         assert m["prices_status"] == "parse_failed"
         assert m["validation"]["result"] == "error"
@@ -647,14 +646,14 @@ def test_kr02_price_history_replay_and_retention(tmp_path):
                     "| grok-4.7 (< 200k prompt tokens) | 500k | $2.00 | $0.50 | $6.00 |",
                     f"| grok-4.7 (< 200k prompt tokens) | 500k | ${new_val} | $0.50 | $6.00 |",
                 )
-                sha, text, _ = archive(self.root, updated.encode("utf-8"))
+                sha, text, _ = capture_body(updated.encode("utf-8"))
                 return replace(doc, sha=sha, text=text)
             if source["id"] == "detail" and "grok-4.7" in url:
                 updated = doc.text.replace(
                     "| Input | $2.00 | $4.00 |",
                     f"| Input | ${new_val} | $4.00 |",
                 )
-                sha, text, _ = archive(self.root, updated.encode("utf-8"))
+                sha, text, _ = capture_body(updated.encode("utf-8"))
                 return replace(doc, sha=sha, text=text)
             return doc
 
@@ -725,6 +724,6 @@ def test_kr02_price_history_replay_and_retention(tmp_path):
         # KR-02 / FR-11: raw documents referenced by price events survive retention cleanup
         old_sha = std_input_events[1]["old_evidence"]["raw_sha256"]
         new_sha = std_input_events[1]["new_evidence"]["raw_sha256"]
-        cleanup(db, root, "2030-01-01T00:00:00+00:00")
-        assert "$2.00" in read_raw(root, old_sha)
-        assert "$2.50" in read_raw(root, new_sha)
+        cleanup(db, "2030-01-01T00:00:00+00:00")
+        assert "$2.00" in source_text(old_sha)
+        assert "$2.50" in source_text(new_sha)

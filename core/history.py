@@ -129,9 +129,9 @@ def comparable_mode_limits(value):
 
 
 def price_history_blocked(model):
-    return model["prices_status"] != "ok" or any(
+    return model.get("prices_status") != "ok" or any(
         message.startswith(("V-01 ", "V-02 ", "V-13 ", "V-12 "))
-        for message in model["validation"]["messages"]
+        for message in model.get("validation", {}).get("messages", [])
     )
 
 
@@ -394,7 +394,7 @@ def save(db, run, vendor, models, previous, at):
     )
 
 
-def cleanup(db, root, at, snapshot_days=365, raw_days=90):
+def cleanup(db, at, snapshot_days=365):
     dt = datetime.fromisoformat(at)
     cutoff = (dt - timedelta(days=snapshot_days)).isoformat()
     db.execute(
@@ -404,60 +404,3 @@ def cleanup(db, root, at, snapshot_days=365, raw_days=90):
           AND r.status='success' ORDER BY started DESC, rowid DESC LIMIT 1)""",
         (cutoff,),
     )
-    keep = set()
-    for r in db.execute("SELECT info FROM price_events"):
-        row = json.loads(r[0])
-        for key in (
-            "old_evidence",
-            "new_evidence",
-            "old_basis_evidence",
-            "new_basis_evidence",
-        ):
-            keep.update(evidence_hashes(row.get(key)))
-    for r in db.execute("SELECT price FROM price_observations WHERE removed=0"):
-        price = json.loads(r[0])
-        keep.update(evidence_hashes(price.get("evidence")))
-        keep.update(evidence_hashes(price.get("basis_evidence")))
-    for row in db.execute(
-        """SELECT info FROM model_changes WHERE json_extract(info, '$.field')
-           IN ('knowledge_cutoff','earliest_shutdown_date','confirmed_shutdown_date','replacement_models')"""
-    ):
-        change = json.loads(row[0])
-        keep.update(evidence_hashes(change.get("old_evidence")))
-        keep.update(evidence_hashes(change.get("new_evidence")))
-        keep.update(
-            evidence_hashes(change.get("previous_observation", {}).get("evidence"))
-        )
-    for row in db.execute(
-        """SELECT s.model FROM snapshots s JOIN runs r ON r.run_id=s.run_id AND r.vendor=s.vendor
-           WHERE r.run_id=(SELECT run_id FROM runs WHERE vendor=s.vendor AND status='success'
-                           ORDER BY started DESC, rowid DESC LIMIT 1)"""
-    ):
-        model = json.loads(row[0])
-        # Every field of the last good snapshot remains accessible during outages.
-        keep.update(evidence_hashes(model))
-        keep.update(check["sha"] for check in model.get("cutoff_checks", ()))
-    expired = (dt - timedelta(days=raw_days)).isoformat()
-    for r in db.execute(
-        "SELECT sha FROM source_fetches WHERE sha IS NOT NULL GROUP BY sha HAVING max(fetched_at)<?",
-        (expired,),
-    ):
-        sha = r[0]
-        if (
-            sha not in keep
-            and len(sha) == 64
-            and all(c in "0123456789abcdef" for c in sha)
-        ):
-            (root / "raw" / (sha + ".gz")).unlink(missing_ok=True)
-
-
-def evidence_hashes(evidence):
-    if isinstance(evidence, list):
-        for item in evidence:
-            yield from evidence_hashes(item)
-    elif isinstance(evidence, dict):
-        if isinstance(evidence.get("raw_sha256"), str):
-            yield evidence["raw_sha256"]
-        for item in evidence.values():
-            if isinstance(item, (dict, list)):
-                yield from evidence_hashes(item)

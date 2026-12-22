@@ -7,6 +7,7 @@ from threading import Event
 import httpx
 import pytest
 import yaml
+from source_bodies import capture_body, source_text
 
 import adapters
 import web.app
@@ -19,19 +20,17 @@ from core.sources import (
     Fetcher,
     Replay,
     Unavailable,
-    archive,
-    read_raw,
     robots_allow,
     vendors,
 )
 from web.app import create_app
 
+capture_documents = True
+
 
 def test_latest_snapshot_keeps_catalog_and_nested_proofs_after_outage(tmp_path):
     stamp = "2026-12-18T00:00:00+00:00"
-    catalog, detail, expired = [
-        archive(tmp_path, body)[0] for body in (b"catalog", b"detail", b"unused")
-    ]
+    catalog, detail = [capture_body(body)[0] for body in (b"catalog", b"detail")]
     model = {
         "provenance": {"display_name": {"raw_sha256": catalog}},
         "context_window": {"choices": [{"evidence": {"raw_sha256": detail}}]},
@@ -45,16 +44,11 @@ def test_latest_snapshot_keeps_catalog_and_nested_proofs_after_outage(tmp_path):
         db.execute(
             "INSERT INTO snapshots VALUES('first','test','one',?)", (json.dumps(model),)
         )
-        for sha in (catalog, detail, expired):
-            db.execute(
-                "INSERT INTO source_fetches VALUES('first','test',?,?,'{}')",
-                (sha, stamp),
-            )
-        cleanup(db, tmp_path, "2029-01-01T00:00:00+00:00")
-    assert read_raw(tmp_path, catalog) == "catalog"
-    assert read_raw(tmp_path, detail) == "detail"
-    with pytest.raises(FileNotFoundError):
-        read_raw(tmp_path, expired)
+        cleanup(db, "2029-01-01T00:00:00+00:00")
+        run_record, models = latest(db, "test")
+        assert run_record["run_id"] == "first"
+        assert models == {"one": model}
+    assert not (tmp_path / "raw").exists()
 
 
 def test_disabled_vendors_excluded_from_all_entry_points(tmp_path):
@@ -79,7 +73,9 @@ def test_disabled_vendors_excluded_from_all_entry_points(tmp_path):
 
 
 def test_scope():
-    assert set(vendors()) == {"google", "openai"}
+    assert set(vendors()) == {
+        "google", "openai", "anthropic", "deepseek", "perplexity", "xai"
+    }
     for p in (ROOT / "tests/fixtures/google").glob("*.body"):
         assert not SECRET.search(p.read_bytes())
     assert robots_allow(
@@ -147,11 +143,11 @@ def test_fetcher_policy(case, tmp_path):
 def test_provenance(tmp_path):
     cfg = vendors()["google"]
     body = b"Example " + b"AIza" + b"y" * 35
-    sha, text, redacted = archive(tmp_path, body)
+    sha, text, redacted = capture_body(body)
     assert (
         redacted
         and "REDACTED" in text
-        and not SECRET.search(read_raw(tmp_path, sha).encode())
+        and not SECRET.search(source_text(sha).encode())
     )
     url = cfg["sources"][0]["url"]
     good = {
@@ -186,8 +182,7 @@ def test_provenance(tmp_path):
             cfg,
             [item],
             {},
-            tmp_path,
-            {(sha, url, "2026-12-18", "http_markdown")},
+            {(sha, url, "2026-12-18", "http_markdown"): source_text(sha)},
             "2026-12-18",
         )[0]
         assert m["context_window"] == {"status": "parse_failed"}
@@ -256,8 +251,8 @@ def test_price_history(tmp_path):
         assert events[2]["last_seen_old_at"].startswith("2026-12-12")
         assert events[1]["old_evidence"] and events[1]["new_evidence"]
         sha = events[1]["old_evidence"]["raw_sha256"]
-        cleanup(db, tmp_path, "2029-01-01T00:00:00+00:00")
-        assert read_raw(tmp_path, sha)
+        cleanup(db, "2029-01-01T00:00:00+00:00")
+        assert source_text(sha)
         assert (
             db.execute(
                 "SELECT COUNT(*) FROM price_events WHERE event='scheduled'"
@@ -322,6 +317,17 @@ def test_dashboard_manual_run_lock(tmp_path, monkeypatch):
         assert finished.wait(2)
 
 
+def test_disabled_configs_stay_out_of_default_registry(tmp_path):
+    configs = vendors()
+    disabled = {"anthropic", "deepseek", "perplexity", "xai"}
+    for slug, cfg in configs.items():
+        (tmp_path / f"{slug}.yaml").write_text(
+            yaml.safe_dump({**cfg, "enabled": slug not in disabled}), encoding="utf-8"
+        )
+    assert set(vendors(tmp_path)) == {"google", "openai"}
+    assert set(vendors(tmp_path, include_disabled=True)) == set(configs)
+
+
 def test_isolation_and_extensibility(tmp_path, monkeypatch):
     url = "https://docs.example-ai.invalid/reference.txt"
     fake = {
@@ -375,7 +381,7 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
     fixture.mkdir(parents=True)
     body = b"aurora-one | Aurora One\nDate withheld in public reference.\n1 | 2\n"
     (fixture / "reference.txt").write_bytes(body)
-    sha, _, _ = archive(tmp_path, body)
+    sha, _, _ = capture_body(body)
     (fixture / "manifest.json").write_text(
         json.dumps(
             [
@@ -394,12 +400,12 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
         adapters, "__path__", [str(sandbox / "adapters"), *adapters.__path__]
     )
     cfgs = vendors(sandbox / "vendors") | vendors()
-    assert set(cfgs) == {"example-ai", "google", "openai"}
+    assert set(cfgs) == {"example-ai", *vendors()}
 
     def factory(config, root, record):
         folder = sandbox / "tests/fixtures" / config["vendor"]
         return Replay(
-            folder if folder.exists() else ROOT / "tests/fixtures/google", root, record
+            folder if folder.exists() else ROOT / "tests/fixtures" / config["vendor"], root, record
         )
 
     run(tmp_path, configs=cfgs, factory=factory)
@@ -421,7 +427,7 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
 
     result = run(tmp_path, configs=cfgs, factory=failure)
     assert result["example-ai"]["status"] == "source_unavailable"
-    assert result["google"]["status"] == "success"
+    assert all(result[slug]["status"] == "success" for slug in vendors())
 
     async def check_catalog():
         app = create_app(tmp_path, configs=cfgs, schedule=False)

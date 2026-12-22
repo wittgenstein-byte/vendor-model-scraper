@@ -1,6 +1,5 @@
 import { DATE_FIELDS } from "../constants.js";
 import {
-  detailsLink,
   esc,
   formatComponent,
   formatConditionHtml,
@@ -17,10 +16,26 @@ import {
   muted,
   normalizeEvidenceList,
   refKey,
+  renderEvidenceAction,
   renderEvidenceLink,
+  renderModelIdentity,
+  renderReplacement,
   tag,
   txt,
 } from "../format.js";
+import { icon } from "../icons.js";
+
+const CHANGE_TONES = Object.freeze({
+  new_model: "pass",
+  removed_model: "error",
+  lifecycle_changed: "preview",
+  field_changed: "unknown",
+  price_changed: "warning",
+});
+
+function badge(tone, text) {
+  return `<span class="tag ${esc(tone)}">${esc(text)}</span>`;
+}
 
 export function cell(value, e = null, display = value, html = null) {
   return { value, e, display, html };
@@ -34,12 +49,12 @@ export function showCell(c, allowedDomains) {
   return renderEvidenceLink(c.display, c.e, allowedDomains);
 }
 
-export function deprecationCell(field, value, evidence, allowedDomains) {
+export function deprecationCell(field, value, evidence, allowedDomains, ctx = null) {
   if (!value) return cell(null, null, null, muted("ไม่มีข้อมูลในรอบนี้"));
   if (value.status === "conflict") {
     const rawChoices = Array.isArray(value.choices) ? value.choices : [];
     const choices = rawChoices.map((choice) =>
-      deprecationCell(field, { ...choice.value, status: "ok" }, choice.evidence, allowedDomains),
+      deprecationCell(field, { ...choice.value, status: "ok" }, choice.evidence, allowedDomains, ctx),
     );
     return {
       ...cell(
@@ -63,15 +78,15 @@ export function deprecationCell(field, value, evidence, allowedDomains) {
   if (field === "replacement_models") {
     const sources = Array.isArray(evidence) ? evidence : [];
     const values = Array.isArray(value.values) ? value.values : [];
-    const refs = values.map((id) =>
-      renderEvidenceLink(
-        id,
-        sources.find((item) => item?.model_id === id)?.evidence,
-        allowedDomains,
-      ),
-    );
+    const refs = values.map((id) => {
+      const annProof = sources.find((item) => item?.model_id === id)?.evidence;
+      const target = ctx?.vendor && ctx?.modelsByKey
+        ? ctx.modelsByKey.get(refKey({ vendor: ctx.vendor, model_id: id }))
+        : null;
+      return renderReplacement(id, target, annProof, allowedDomains);
+    });
     return {
-      ...cell(values.join(", "), null, null, refs.join(", ")),
+      ...cell(values.join(", "), null, null, refs.join("<br>")),
       sources: sources.map((item) => item?.evidence).filter(Boolean),
     };
   }
@@ -111,7 +126,7 @@ export function cutoffCell(value, evidence, allowedDomains, reason, previous) {
     : null;
   const html =
     (value.status === "ok" ? refs : [state, refs].filter(Boolean).join("<br>")) +
-    (prior ? `<br><small>ค่าล่าสุดที่ยืนยันได้</small> ${prior.html}` : "");
+    (prior ? `<br><small class="cell-sub">ค่าล่าสุดที่ยืนยันได้</small> ${prior.html}` : "");
   const csvValue =
     value.status === "ok"
       ? text
@@ -128,6 +143,14 @@ export function cutoffCell(value, evidence, allowedDomains, reason, previous) {
 export function fieldCell(model, key, allowedDomains) {
   const v = model?.[key];
   const e = model?.provenance?.[key];
+  if (key === "model_id" || key === "display_name") {
+    return cell(
+      v,
+      e,
+      v,
+      () => renderModelIdentity(model, key, allowedDomains),
+    );
+  }
   if (key === "lifecycle") {
     const status = v || "unknown";
     const display = label(status);
@@ -232,18 +255,41 @@ export function buildRow(obj, keys, proof = {}, ctx = {}) {
     if (k === "error" && v === "redirect outside source") {
       display = "หยุดเมื่อเปลี่ยนไปยัง URL นอกขอบเขต";
     }
-    if (k === "event" || k === "change") display = label(v);
+    if (k === "event" && v) {
+      display = label(v);
+      html = tag(v);
+    }
+    if (k === "change" && v) {
+      display = label(v);
+      html = badge(CHANGE_TONES[v] || "unknown", display);
+    }
     if (k === "run_id" && v != null) display = String(v).slice(0, 8);
     if (k === "change_pct" && v != null) {
-      const up = Number(v) > 0;
-      html = `<span class="${up ? "up" : "down"}">${up ? "+" : ""}${esc(v)}% ${up ? "↑" : "↓"}</span>`;
+      const num = Number(v);
+      if (Number.isFinite(num) && num !== 0) {
+        const up = num > 0;
+        const arrow = icon(up ? "arrow-up" : "arrow-down", { size: 13 });
+        html = `<span class="${up ? "up" : "down"}">${up ? "+" : ""}${esc(v)}% ${arrow}</span>`;
+      } else {
+        html = `<span class="muted">${esc(v)}%</span>`;
+      }
     }
     if (k.endsWith("_usd") && v != null) display = "$" + money(v);
     if (k === "model_id" && modelsByKey) {
       const meta = modelsByKey.get(refKey(obj));
       if (meta) {
         proofs[k] = meta.provenance?.model_id;
-        html = () => detailsLink(obj) + renderEvidenceLink(v, proofs[k], allowedDomains);
+        html = () => renderModelIdentity(meta, "model_id", allowedDomains, { includeDetail: true });
+      } else {
+        const histProof = proofs[k] || obj.new_evidence || obj.old_evidence || obj.evidence || null;
+        const evHtml = renderEvidenceAction(histProof, allowedDomains, {
+          labelText: "หลักฐาน",
+          subject: String(v ?? ""),
+        });
+        html = () =>
+          `<span class="identity-cell"><span class="model-plain">${esc(v)}</span>` +
+          (evHtml ? `<span class="identity-actions">${evHtml}</span>` : "") +
+          `</span>`;
       }
     }
     cells[k] = cell(v, proofs[k], display, html);

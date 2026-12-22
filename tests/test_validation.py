@@ -11,7 +11,7 @@ from core.sources import ROOT, Replay, vendors
 def model(tmp_path):
     adapter = Replay(ROOT / "tests/fixtures/google", tmp_path, lambda _: None)
     _, models = collect(
-        vendors()["google"], adapter, tmp_path, "2026-12-18", lambda _: None
+        vendors()["google"], adapter, "2026-12-18", lambda _: None
     )
     return next(m for m in models if m["model_id"] == "gemini-4-carbon")
 

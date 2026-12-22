@@ -1,0 +1,30 @@
+name: vendor-model-scraper
+services:
+  dashboard:
+    image: ${VMS_IMAGE:?Set VMS_IMAGE in .env}
+    platform: linux/amd64
+    network_mode: host
+    command: ["serve", "--port", "${VMS_PORT:-8765}"]
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 16m
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      VMS_DATA: /var/lib/vms
+      VMS_TIME: "${VMS_TIME:-06:00}"
+      VMS_SCHEDULE: "${VMS_SCHEDULE:-false}"
+      VMS_SNAPSHOT_DAYS: "${VMS_SNAPSHOT_DAYS:-365}"
+    volumes:
+      - catalog:/var/lib/vms
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request as u; p = int(sys.argv[1]); u.build_opener(u.ProxyHandler({})).open(f'http://127.0.0.1:{p}/healthz', timeout=3).close()", "${VMS_PORT:-8765}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+volumes:
+  catalog:
+    name: ${VMS_VOLUME:-vms-catalog}

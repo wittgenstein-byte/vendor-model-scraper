@@ -693,6 +693,50 @@ def combine(fragments):
             )
 
 
+_OWN_MODEL_LINK = re.compile(
+    r"^(?:https://docs\.perplexity\.ai)?/docs/agent-api/models/([a-zA-Z0-9][a-zA-Z0-9._-]*)(?:#([a-zA-Z0-9][a-zA-Z0-9._-]*))?$"
+)
+
+
+def resolve_model_pages(models, sources, raw_docs):
+    result = {}
+    for mid, model in models.items():
+        candidates = []
+        saw_external = False
+        for field in ("model_id", "display_name"):
+            ev = (model.get("provenance") or {}).get(field) or {}
+            src_url = ev.get("source_url") or ""
+            if src_url != "https://docs.perplexity.ai/docs/agent-api/models.md":
+                continue
+            for _, target in LINK_RE.findall(ev.get("excerpt") or ""):
+                own = _OWN_MODEL_LINK.fullmatch(target)
+                if own:
+                    slug, frag = own[1], own[2]
+                    url = f"https://docs.perplexity.ai/docs/agent-api/models/{slug}"
+                    if frag:
+                        url += f"#{frag}"
+                    candidates.append(
+                        {
+                            "url": url,
+                            "kind": "section" if frag else "page",
+                            "basis": "catalog_link",
+                            "base_url": src_url,
+                        }
+                    )
+                elif target.startswith(("http://", "https://")) and not target.startswith(
+                    "https://docs.perplexity.ai/"
+                ):
+                    saw_external = True
+        if candidates:
+            result[mid] = {"candidates": candidates, "reason": ""}
+        else:
+            result[mid] = {
+                "candidates": [],
+                "reason": "external_domain" if saw_external else "no_model_page",
+            }
+    return result
+
+
 def parse(source_id, raw_document):
     parsers = {
         "models": models,

@@ -36,3 +36,8 @@ sources:
     url: https://deepmind.google/models/model-cards/{slug}/
     method: http_html
     provides: [knowledge_cutoff]
+catalog_page: https://aistudio.google.com/docs/models
+model_pages:
+  - url: https://aistudio.google.com/docs/models/{slug}
+    fragment: true
+suppressed_model_pages: []

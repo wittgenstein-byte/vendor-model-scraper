@@ -1,5 +1,6 @@
 """Real browser checks use only loopback and the offline replay."""
 
+import asyncio
 import csv
 import io
 import os
@@ -47,13 +48,15 @@ def test_local_ui(tmp_path):
             assert vendor_filter.locator("option").count() == 9
             for slug, status in (
                 ("google", "เปิดใช้งาน"),
-                ("anthropic", "ปิดการดึงข้อมูล"),
+                ("anthropic", "เปิดใช้งาน"),
                 ("byteplus", "เอกสารอ้างอิงเท่านั้น"),
                 ("alibaba", "เอกสารอ้างอิงเท่านั้น"),
             ):
                 vendor_filter.select_option(slug)
                 assert status in vendor_filter.locator("option:checked").inner_text()
-                assert page.locator("#refresh").is_disabled() == (slug != "google")
+                assert page.locator("#refresh").is_disabled() == (
+                    slug in ("byteplus", "alibaba")
+                )
             vendor_filter.select_option("")
             assert page.locator("#refresh").is_enabled()
             switch_theme = theme.locator("summary")
@@ -88,18 +91,31 @@ def test_local_ui(tmp_path):
             page.wait_for_selector("html[data-theme='light'] table")
             switch_theme.click()
             color = theme.get_by_label("สีเน้น")
-            badge = page.locator(".overview-table .tag").first
-            badge_dot = "(el) => getComputedStyle(el, '::before').backgroundColor"
-            status_color = badge.evaluate(badge_dot)
-            surface_color = "(el) => getComputedStyle(el).backgroundColor"
-            surface = page.locator(".overview-table")
-            before = page.locator("body").evaluate(surface_color)
-            before_panel = surface.locator("tbody td").first.evaluate(surface_color)
+            canvas = page.locator("body")
+            header = page.locator(".workspace-header")
+            rail = page.locator(".sidebar")
+            toggle = rail.locator("#nav-toggle")
+            for width in (390, 1400):
+                page.set_viewport_size({"width": width, "height": 900})
+                toggle.click()
+                assert page.locator("#nav").is_hidden()
+                assert toggle.is_visible() and toggle.get_attribute("aria-expanded") == "false"
+                toggle.press("Enter")
+                assert page.locator("#nav").is_visible()
+                assert toggle.get_attribute("aria-expanded") == "true"
+            switch_theme.click()
+            sheet = page.locator(".overview-list")
+            background = "(el) => getComputedStyle(el).background"
+            ink = "(el) => getComputedStyle(el).color"
+            surfaces = [canvas, header, rail, sheet]
+            defaults = [surface.evaluate(background) for surface in surfaces]
+            body_ink = canvas.evaluate(ink)
             color.fill("#e6abf1")
-            assert page.locator("body").evaluate(surface_color) != before
-            assert surface.locator("tbody td").first.evaluate(surface_color) != before_panel
-            assert badge.evaluate(badge_dot) == status_color
-            assert badge.evaluate("(el) => getComputedStyle(el, '::before').width") == "7px"
+            assert all(
+                surface.evaluate(background) != base
+                for surface, base in zip(surfaces, defaults)
+            )
+            assert canvas.evaluate(ink) == body_ink
             refresh = page.locator("#refresh")
             assert refresh.evaluate("(el) => getComputedStyle(el).backgroundColor") == (
                 "rgb(230, 171, 241)"
@@ -119,11 +135,19 @@ def test_local_ui(tmp_path):
             switch_theme.click()
             for tab in ["home", "events", "changes", "runs", "models"]:
                 page.locator(f'nav a[href="#{tab}"]').click()
-                page.wait_for_selector("table", timeout=5000)
+                page.wait_for_selector(
+                    ".overview-table" if tab == "home" else "table.data-table",
+                    timeout=5000,
+                )
                 assert page.locator('a.ref:not([target="_blank"])').count() == 0
-                assert page.locator("a.ref").count() > 0
+                if tab == "home":
+                    assert page.locator(".overview-table a.ref, .overview-table a.raw").count() == 0
+                else:
+                    assert page.locator("a.ref").count() > 0
                 if tab == "models":
                     page.fill("#query", "carbon")
+                    assert page.locator("tbody tr").count() == 2
+                    page.locator('select[data-filter="vendor"]').select_option("google")
                     assert page.locator("tbody tr").count() == 1
                     with page.expect_download() as dl:
                         page.locator('[data-action="csv"]').first.click()
@@ -132,19 +156,20 @@ def test_local_ui(tmp_path):
                     rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
                     assert len(rows) == 1 and rows[0]["model_id"] == "gemini-4-carbon"
                     assert "https://" in rows[0]["source_url"] and rows[0]["fetched_at"]
+                    assert "↗" not in rows[0]["model_id"] and "↗" not in rows[0]["display_name"]
+                    assert "<" not in rows[0]["model_id"] and "<" not in rows[0]["display_name"]
                     page.locator("a.detail").first.click()
-                    page.wait_for_selector("svg.plot")
+                    page.wait_for_selector('table[aria-label="ราคาตามวันตรวจ"]')
                     assert "32,768" in page.locator("body").inner_text()
                     page.locator(".ref").first.focus()
                     assert page.locator("#tooltip").is_visible()
-                    link = page.locator("a.raw").first.get_attribute("href")
-                    response = page.request.get(base + link)
-                    assert response.ok and response.headers["content-type"].startswith(
-                        "text/plain"
-                    )
+                    assert page.locator("a.ref").first.get_attribute("href").startswith("https://")
+                    assert page.locator('a[href^="/raw/"]').count() == 0
                     assert page.request.post(base + "/run").status == 403
             page.goto(base + "/#models")
             page.wait_for_selector("#query")
+            page.fill("#query", "")
+            page.locator('select[data-filter="vendor"]').select_option("")
             page.evaluate("""() => {
                 const m = db.models[0]
                 m.provenance.model_id.excerpt = "<script>window.excerptExecuted = true</script>"
@@ -245,8 +270,16 @@ def test_frontend_fault_isolation(tmp_path):
             assert page.evaluate(
                 "() => window.__queryEl === document.querySelector('#query') && document.activeElement === window.__queryEl"
             )
-            assert page.locator("tbody tr").count() == 1
-            assert page.evaluate("() => tables[0].rows.length") == 1
+            assert page.locator("tbody tr").count() == 2
+            assert page.evaluate("() => tables[0].rows.length") == 2
+            google_carbon = page.locator("tbody tr").filter(has_text="Google Gemini API").first
+            pplx_carbon = page.locator("tbody tr").filter(has_text="Perplexity Agent API").first
+            assert google_carbon.locator('a.model-page[href^="https://aistudio.google.com/docs/models/"]').count() >= 1
+            assert pplx_carbon.locator('a.model-page[href*="aistudio.google.com"]').count() == 0
+            assert pplx_carbon.locator("a.model-page").count() == 0
+            assert pplx_carbon.locator("a.model-index").first.get_attribute("href") == (
+                "https://docs.perplexity.ai/docs/agent-api/models#:~:text=google%2Fgemini-4-carbon"
+            )
 
             # 4. Refresh button recovers cleanly when POST /run fails on the network.
             page.route("**/run*", lambda route: route.abort())
@@ -319,6 +352,8 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             page.goto(base)
             page.wait_for_selector(".overview-table", timeout=7000)
             directory = page.locator(".provider-directory")
+            assert not directory.evaluate("(el) => el.open")
+            directory.locator("summary").click()
             assert directory.locator("li").count() == 8
             assert directory.locator('[data-mode="reference_only"]').count() == 2
             for slug, host in (
@@ -342,57 +377,8 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             home_text = page.locator(".overview-table").inner_text()
             assert "[object Object]" not in home_text
             assert page.locator('a.ref:not([target="_blank"])').count() == 0
-            assert page.locator("a.ref").count() > 0
-            google_card = directory.locator('[data-vendor="google"]')
-            assert "18 รุ่น" in google_card.inner_text()
-            assert "สำเร็จล่าสุด" in google_card.inner_text()
-            assert google_card.locator('a[href="#changes/google"]').count() == 1
-            assert google_card.locator('a[href="#runs/google"]').count() == 1
-            # Compare every page to snapshot evidence, including secondary links.
-            overview_audit = page.evaluate("""() => {
-                const issues = [];
-                const models = new Map(db.models.map(m => [m.vendor + "/" + m.model_id, m]));
-                const keys = tables[0].rows.map(({cells}) => cells.vendor.value + "/" + cells.model_id.value);
-                let i = 0;
-                for (let remaining = keys.length; remaining > 0; remaining--) {
-                    for (const row of document.querySelectorAll(".overview-table tbody tr")) {
-                        const m = models.get(keys[i++]);
-                        const refs = [...row.querySelectorAll("a.ref")];
-                        const raw = [...row.querySelectorAll("a.raw")];
-                        const proofs = m.provenance;
-                        const expected = [proofs.model_id, proofs.display_name, proofs.lifecycle];
-                        if (m.confirmed_shutdown_date?.status === "ok") expected.push(proofs.confirmed_shutdown_date);
-                        else if (m.earliest_shutdown_date?.status === "ok") expected.push(proofs.earliest_shutdown_date);
-                        if (m.replacement_models?.status === "ok") {
-                            expected.push(...proofs.replacement_models.map(r => r.evidence));
-                        }
-                        for (const proof of expected.filter(Boolean)) {
-                            const idx = refs.findIndex(a => a.href.split("#")[0] === proof.source_url.split("#")[0]
-                                && a.rel === "noopener noreferrer" && a.target === "_blank");
-                            if (idx < 0 || raw[idx]?.pathname !== "/raw/" + proof.raw_sha256) issues.push(m.model_id);
-                            else { refs.splice(idx, 1); raw.splice(idx, 1); }
-                        }
-                    }
-                    const next = document.querySelector('[data-key="next"]');
-                    if (!next || next.disabled) break;
-                    next.click();
-                }
-                return [issues, i, db.models.length];
-            }""")
-            issues, checked, expected = overview_audit
-            assert not issues and checked == expected and checked > 50
-            with page.expect_download() as overview:
-                page.locator('[data-action="csv"]').click()
-            rows = list(csv.DictReader(io.StringIO(overview.value.path().read_text("utf-8-sig"))))
-            assert len(rows) == expected
-            assert all(row["source_url"] and row["fetched_at"] for row in rows)
-            assert page.evaluate("""() => {
-                const google = db.runs.find(r => r.vendor === "google");
-                const openai = db.runs.find(r => r.vendor === "openai");
-                return [google.source_errors, google.model_errors, openai.source_errors, openai.model_errors];
-            }""") == [18, 0, 0, 2]
-            while page.locator('[data-key="prev"]').is_enabled():
-                page.locator('[data-key="prev"]').click()
+            assert page.locator(".overview-table a.detail").count() > 0
+            assert page.locator(".overview-table a.ref, .overview-table a.raw").count() == 0
             assert page.evaluate(
                 "() => document.documentElement.scrollWidth <= window.innerWidth"
             )
@@ -413,6 +399,9 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 db.runs.unshift({...db.vendors.google.last, status:"source_unavailable"});
                 render();
             }""")
+            google_card = directory.locator('[data-vendor="google"]')
+            if not google_card.is_visible():
+                directory.locator("summary").click()
             assert "ใช้ข้อมูลเก่า" in google_card.inner_text()
             assert "ยังสรุปการเปลี่ยนแปลงไม่ได้" in google_card.inner_text()
             google_card.get_by_text("ปรับราคา 2 ครั้งใน 30 วัน").click()
@@ -427,7 +416,26 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 const openai = db.models.find(m => m.vendor === "openai");
                 const shutdown = (value) => ({status: "ok", precision: "day", value});
                 db.vendors.xai.last = null;
-                db.runs = db.runs.filter(run => run.vendor !== "xai");
+                db.runs = db.runs.filter(run => !["google", "openai", "xai"].includes(run.vendor));
+                const recent = "2026-12-31T17:15:00Z";
+                const firstDay = "2026-12-25T17:00:00Z";
+                const tooOld = "2026-12-25T16:59:00Z";
+                db.runs.push(
+                    {vendor: "google", run_id: "together", status: "success", finished: recent},
+                    {vendor: "google", run_id: "first-import", status: "success", finished: firstDay},
+                    {vendor: "openai", run_id: "together", status: "success", finished: firstDay},
+                    {vendor: "openai", run_id: "too-old", status: "success", finished: tooOld},
+                );
+                const added = (vendor, model_id) =>
+                    ({vendor, model_id, run_id: "together", change: "new_model"});
+                db.changes = [
+                    added("google", "shared-id"),
+                    added("google", "shared-id"),
+                    added("openai", "shared-id"),
+                    added("openai", "successor"),
+                    { ...added("openai", "successor"), run_id: "too-old" },
+                    { ...added("google", "successor"), run_id: "first-import" },
+                ];
                 db.models = [
                     {...google, model_id: "shared-id", display_name: "Google test model",
                      lifecycle: "deprecated", earliest_shutdown_date: null,
@@ -443,6 +451,18 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 ];
                 render();
             }""")
+            new_models = page.locator('[data-key="new"]')
+            assert new_models.locator("strong").inner_text() == "2"
+            new_models.click()
+            assert new_models.get_attribute("aria-pressed") == "true"
+            assert page.locator(".overview-table tbody tr").count() == 2
+            assert "Google test model" in page.locator(".overview-table tbody").inner_text()
+            vendor_filter.select_option("openai")
+            assert new_models.locator("strong").inner_text() == "1"
+            assert "OpenAI test model" in page.locator(".overview-table tbody").inner_text()
+            assert "OpenAI successor" not in page.locator(".overview-table tbody").inner_text()
+            vendor_filter.select_option("")
+            new_models.click()
             soon = page.locator('[data-key="soon"]')
             watch = page.locator('[data-key="watch"]')
             assert configs["xai"]["display_name"] in page.locator("#alert").inner_text()
@@ -466,15 +486,8 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             page.locator("#query").fill("shared-id")
             assert page.locator(".overview-table tbody tr").count() == 1
             assert watch.locator("strong").inner_text() == "0"
-            with page.expect_download() as filtered:
-                page.locator('[data-action="csv"]').click()
-            filtered_rows = list(csv.DictReader(io.StringIO(filtered.value.path().read_text("utf-8-sig"))))
-            assert len(filtered_rows) == 1
-            assert filtered_rows[0]["vendor"] == "google"
-            assert filtered_rows[0]["model_id"] == "shared-id"
-            assert filtered_rows[0]["confirmed_shutdown_date"] == "2027-01-01"
-            page.locator(".overview-model").click()
-            page.locator('#eyebrow a[href="#home"]').click()
+            page.locator(".overview-table a.detail").first.click()
+            page.locator('#detail-back a[href="#home"]').click()
             assert page.locator("#query").input_value() == "shared-id"
             assert vendor_filter.input_value() == "google"
             page.set_viewport_size({"width": 390, "height": 844})
@@ -566,7 +579,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert '{"billing_tier"' not in ds_detail
             assert '{"medium"' not in ds_detail
             assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
-            assert page.locator(".basis-stack a.raw[target='_blank']").count() >= 1
+            assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
             with page.expect_download() as dl:
                 page.locator('[data-action="csv"]').nth(1).click()
             prices_raw = dl.value.path().read_bytes()
@@ -596,7 +609,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert "web_search" in xai_detail and "code_execution" in xai_detail
             assert "อ้างอิงฐานราคา" in xai_detail
             assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
-            assert page.locator(".basis-stack a.raw[target='_blank']").count() >= 1
+            assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
             assert "[object Object]" not in xai_detail
             assert '{"billing_tier"' not in xai_detail
             series_options = page.locator('select[data-filter="series"] option').all_inner_texts()
@@ -632,7 +645,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 m.prices[0].raw_label = "=HYPERLINK(\\"https://evil.example\\", \\"x\\")";
                 render();
             }""")
-            reasoning_row = page.locator("tbody tr").filter(has_text="Thinking").first
+            reasoning_row = page.locator("tbody tr").filter(has_text="Reasoning Effort").first
             reasoning_text = reasoning_row.inner_text()
             assert "ข้อมูลขัดกัน" in reasoning_text
             assert '{"control"' not in reasoning_text
@@ -642,7 +655,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             spec_raw = dl.value.path().read_bytes()
             assert spec_raw.startswith(b"\xef\xbb\xbf")
             spec_rows = list(csv.DictReader(io.StringIO(spec_raw.decode("utf-8-sig"))))
-            thinking_csv = next(r for r in spec_rows if r["field"] == "Thinking")
+            thinking_csv = next(r for r in spec_rows if r["field"] == "Reasoning Effort")
             assert (
                 "https://docs.grok.com/developers/model-capabilities/text/reasoning.md"
                 in thinking_csv["source_url"]
@@ -657,6 +670,645 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
 
             assert not page_errors, page_errors
             assert not console_errors, console_errors
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+@pytest.mark.browser
+def test_redesign_invariants(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    run(tmp_path, fixture=True)
+    inner_app = create_app(tmp_path, True)
+    catalog_gate = threading.Event()
+
+    async def gated_app(scope, receive, send):
+        if (
+            scope["type"] == "http"
+            and scope.get("path") == "/catalog"
+            and not catalog_gate.is_set()
+        ):
+            await asyncio.to_thread(catalog_gate.wait, 5.0)
+        await inner_app(scope, receive, send)
+
+    config = uvicorn.Config(
+        gated_app, host="127.0.0.1", port=0, log_level="error"
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+        port = server.servers[0].sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel=os.getenv("VMS_BROWSER", "chrome"), headless=True
+            )
+            page = browser.new_page(viewport={"width": 1400, "height": 920})
+            page_errors = []
+            console_errors = []
+            page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+            page.on(
+                "console",
+                lambda msg: console_errors.append(msg.text)
+                if msg.type == "error"
+                else None,
+            )
+
+            # 1. Zero-CLS skeleton renders before /catalog resolves with ZERO <table>/<tbody>.
+            page.goto(base, wait_until="domcontentloaded")
+            skel = page.locator('#view .skeleton-shell[role="status"][aria-busy="true"]')
+            skel.wait_for(state="visible", timeout=5000)
+            assert page.locator("table").count() == 0
+            assert page.locator("tbody").count() == 0
+
+            catalog_gate.set()
+            page.wait_for_selector("table.overview-table", timeout=7000)
+            assert page.locator(".skeleton-shell").count() == 0
+            assert page.locator(".kpi-strip").count() == 0
+
+            # 2. Crisp Lucide SVG icons & ARIA semantics in nav, actions, and sortable headers.
+            assert page.locator("#nav a svg.icon").count() == 5
+            assert page.locator('#nav a[aria-current="page"]').count() == 1
+            assert page.locator('#nav a.selected[aria-current="page"][href="#home"]').count() == 1
+            assert page.locator("#refresh svg.icon").count() >= 1
+
+            page.locator('nav a[href="#models"]').click()
+            page.wait_for_selector("table.data-table", timeout=5000)
+            assert page.locator('#nav a[aria-current="page"][href="#models"]').count() == 1
+            assert page.locator('th[scope="col"][aria-sort="none"]').count() >= 5
+            assert page.locator('[data-action="csv"] svg.icon').count() >= 1
+            assert page.locator('[data-action="columns"] svg.icon').count() >= 1
+
+            first_sort = page.locator('th[scope="col"] button.th-sort').first
+            first_sort.click()
+            assert page.locator('th[scope="col"][aria-sort="ascending"]').count() == 1
+            page.locator('th[scope="col"][aria-sort="ascending"] button.th-sort').click()
+            assert page.locator('th[scope="col"][aria-sort="descending"]').count() == 1
+
+            hint = page.locator("th .th-hint[data-tip]").first
+            hint.focus()
+            assert page.locator("#tooltip").is_visible()
+            assert len(page.locator("#tooltip").inner_text().strip()) > 3
+
+            # 3. D-03 Daily prices, separate schedules and actual price changes.
+            page.goto(f"{base}/#detail/google%2Fgemini-4-carbon")
+            page.wait_for_selector('table[aria-label="ราคาตามวันตรวจ"]', timeout=5000)
+            assert page.locator(".model-meta-ribbon").is_visible()
+            assert page.locator("svg.plot").count() == 0
+            def compare_history(route):
+                response = route.fetch()
+                raw = response.json()
+                base = next(
+                    item
+                    for item in raw["series"]
+                    if item["component"] == "input"
+                    and item["service_tier"] == "standard"
+                    and item["unit"] == "per_1m_tokens"
+                )
+
+                def series(component, tier, unit, prompt, first, second):
+                    return {
+                        **base,
+                        "key": f"{component}-{tier}-{unit}-{prompt}",
+                        "component": component,
+                        "service_tier": tier,
+                        "unit": unit,
+                        "condition": {"prompt_tokens": prompt},
+                        "days": {
+                            "2026-12-19": {"amount_usd": first},
+                            "2026-12-20": {"amount_usd": second},
+                        },
+                    }
+
+                route.fulfill(
+                    response=response,
+                    json={
+                        "series": [
+                            series("input", "standard", "per_1m_tokens", "<=272000", "40", "45"),
+                            series("input", "standard", "per_1m_tokens", ">272000", "80", "80"),
+                            series("input", "priority", "per_1m_tokens", "<=272000", "90", "90"),
+                            series("input", "standard", "per_call", "<=272000", "3", "3"),
+                            series("cache_read", "standard", "per_1m_tokens", "<=272000", "2", "2"),
+                            series("cache_read", "standard", "per_1m_tokens", ">272000", "4", "4"),
+                        ]
+                    },
+                )
+
+            history_route = "**/price-history?**"
+            page.route(history_route, compare_history)
+            page.reload()
+            page.wait_for_selector("svg.plot")
+            assert page.locator("svg.plot .plot-comparison-line").count() == 2
+            component = page.locator('select[data-filter="historyComponent"]')
+            component.select_option("cache")
+            daily = page.get_by_role("table", name="ราคาตามวันตรวจ")
+            assert daily.locator("tbody tr").count() == 2
+            assert daily.locator("thead th").count() == 3
+            assert page.locator("svg.plot").count() == 0
+            component.select_option("input")
+            assert page.locator("svg.plot .plot-comparison-line").count() == 2
+            page.unroute(history_route, compare_history)
+
+            page.evaluate("""() => {
+                const baseEv = db.events.find(
+                    e => e.vendor === "google" && e.model_id === "gemini-4-carbon" && e.component === "input"
+                );
+                if (!baseEv) return;
+                const common = {
+                    vendor: baseEv.vendor,
+                    model_id: baseEv.model_id,
+                    component: baseEv.component,
+                    service_tier: baseEv.service_tier,
+                    unit: baseEv.unit,
+                    region: baseEv.region,
+                    condition: baseEv.condition,
+                    old_evidence: baseEv.new_evidence,
+                    new_evidence: baseEv.new_evidence,
+                    run_id: baseEv.run_id,
+                };
+                db.events = [
+                    {
+                        ...common,
+                        event_id: "syn-sched",
+                        event: "scheduled",
+                        detected_at: "2026-12-21T04:00:00Z",
+                        vendor_effective_date: "2027-01-15",
+                        old_amount_usd: 1.5,
+                        new_amount_usd: 1.8,
+                        change_pct: 20,
+                    },
+                    {
+                        ...common,
+                        event_id: "syn-dec",
+                        event: "decrease",
+                        detected_at: "2026-12-20T04:00:00Z",
+                        old_amount_usd: 2.0,
+                        new_amount_usd: 1.5,
+                        change_pct: -25,
+                    },
+                    {
+                        ...common,
+                        event_id: "syn-inc",
+                        event: "increase",
+                        detected_at: "2026-12-19T04:00:00Z",
+                        old_amount_usd: 1.25,
+                        new_amount_usd: 2.0,
+                        change_pct: 60,
+                    },
+                    {
+                        ...baseEv,
+                        event_id: "syn-add",
+                        event: "added",
+                        detected_at: "2026-12-18T04:00:00Z",
+                        old_amount_usd: null,
+                        new_amount_usd: 1.25,
+                        change_pct: null,
+                    },
+                ];
+                render();
+            }""")
+            assert page.locator("svg.plot .plot-grid").count() >= 2
+            assert page.locator(".chart-legend").is_visible()
+            assert page.get_by_role("heading", name="ประกาศราคาล่วงหน้า").is_visible()
+            assert page.locator("svg.plot .plot-line-scheduled, svg.plot .plot-point-scheduled").count() == 0
+            detail_hit = page.locator('svg.plot .plot-hit[tabindex="0"][data-tip]').first
+            detail_hit.scroll_into_view_if_needed()
+            detail_hit.focus()
+            assert page.locator("#tooltip").is_visible()
+            assert "$" in page.locator("#tooltip").inner_text()
+
+            # 4. D-04 Events chart: both Day-1 activity breakdown and Delta Lollipop mode.
+            page.reload()
+            page.wait_for_selector("table", timeout=5000)
+            page.locator('nav a[href="#events"]').click()
+            page.wait_for_selector("svg.plot-timeline", timeout=5000)
+            assert page.locator(".kpi-strip .kpi-cell").count() == 4
+            assert page.locator("svg.plot-timeline").is_visible()
+            day1_hit = page.locator('svg.plot-timeline .plot-hit[tabindex="0"][data-tip]').first
+            day1_hit.scroll_into_view_if_needed()
+            day1_hit.focus()
+            assert page.locator("#tooltip").is_visible()
+            assert len(page.locator("#tooltip").inner_text().strip()) > 3
+
+            # Switch to synthetic price deltas (increase +60%, decrease -25%, scheduled +15%).
+            page.evaluate("""() => {
+                const sample = db.events[0];
+                const baseDate = sample.detected_at.slice(0, 10);
+                db.events = [
+                    {
+                        ...sample,
+                        event_id: "ev-inc",
+                        event: "increase",
+                        detected_at: baseDate + "T03:00:00Z",
+                        old_amount_usd: 1.0,
+                        new_amount_usd: 1.6,
+                        change_pct: 60,
+                    },
+                    {
+                        ...sample,
+                        event_id: "ev-dec",
+                        event: "decrease",
+                        detected_at: baseDate + "T05:00:00Z",
+                        old_amount_usd: 2.0,
+                        new_amount_usd: 1.5,
+                        change_pct: -25,
+                    },
+                    {
+                        ...sample,
+                        event_id: "ev-sched",
+                        event: "scheduled",
+                        detected_at: baseDate + "T07:00:00Z",
+                        vendor_effective_date: "2027-02-01",
+                        old_amount_usd: 1.5,
+                        new_amount_usd: 1.725,
+                        change_pct: 15,
+                    },
+                ];
+                render();
+            }""")
+            assert page.locator("svg.plot-timeline").is_visible()
+            assert page.locator("svg.plot-timeline .plot-threshold").count() >= 1
+            delta_hits = page.locator('svg.plot-timeline .plot-hit[tabindex="0"][data-tip]')
+            assert delta_hits.count() >= 3
+            tips = []
+            for idx in range(min(delta_hits.count(), 4)):
+                hit = delta_hits.nth(idx)
+                hit.scroll_into_view_if_needed()
+                hit.focus()
+                assert page.locator("#tooltip").is_visible()
+                tips.append(page.locator("#tooltip").inner_text())
+            combined_tips = "\n".join(tips)
+            assert "60" in combined_tips and "-25" in combined_tips
+
+            point = delta_hits.first
+            day = point.get_attribute("data-day")
+            groups = page.locator(f'.price-change-group[data-day="{day}"]')
+            point.click()
+            assert groups.count() == 1
+            assert page.locator(".price-change-group[open]").count() == groups.count()
+            assert groups.evaluate_all("(els) => els.every(el => el.open)")
+            table = groups.first.get_by_role("table")
+            assert table.is_visible()
+            assert table.locator("thead th").all_inner_texts()[3:6] == ["ราคาเดิม", "ราคาใหม่", "เปลี่ยนแปลง (%)"]
+            assert table.locator("tbody tr").count() >= 2
+            prices = table.locator("tbody tr").first.locator(".num").all_inner_texts()
+            assert prices[0].startswith("$") and prices[1].startswith("$") and prices[2].endswith("%")
+            groups.first.locator("summary").click()
+            point.focus()
+            point.press("Enter")
+            assert groups.first.evaluate("(el) => el.open && el.firstElementChild === document.activeElement")
+
+            # 5. prefers-reduced-motion + light/dark + desktop/mobile zero horizontal overflow.
+            page.emulate_media(reduced_motion="reduce")
+            theme = page.locator("#theme")
+            switch_theme = theme.locator("summary")
+            for mode_name, expected_theme in (("ธีมสว่าง", "light"), ("ธีมมืด", "dark")):
+                switch_theme.click()
+                theme.get_by_role("button", name=mode_name).click()
+                assert page.locator("html").get_attribute("data-theme") == expected_theme
+                for vp in ({"width": 1400, "height": 920}, {"width": 390, "height": 844}):
+                    page.set_viewport_size(vp)
+                    for tab in ("home", "models", "events", "changes", "runs"):
+                        page.locator(f'nav a[href="#{tab}"]').click()
+                        page.wait_for_selector("#view > *", timeout=5000)
+                        assert page.evaluate(
+                            "() => document.documentElement.scrollWidth <= window.innerWidth"
+                        ), f"Overflow on #{tab} in {expected_theme} at {vp}"
+
+            assert not page_errors, page_errors
+            assert not console_errors, console_errors
+            browser.close()
+    finally:
+        catalog_gate.set()
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+@pytest.mark.browser
+def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
+    """10-C, 10-D, 10-E: external model links, evidence separation, CSV, security, perf."""
+    from playwright.sync_api import sync_playwright
+
+    configs = {
+        slug: {**cfg, "enabled": True}
+        for slug, cfg in vendors(include_disabled=True).items()
+    }
+    run(tmp_path, fixture=True, configs=configs)
+    config = uvicorn.Config(
+        create_app(tmp_path, True, configs=configs),
+        host="127.0.0.1",
+        port=0,
+        log_level="error",
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+        port = server.servers[0].sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel=os.getenv("VMS_BROWSER", "chrome"), headless=True
+            )
+            context = browser.new_context(viewport={"width": 1400, "height": 920})
+            external_hits = []
+
+            def intercept_external(route):
+                url = route.request.url
+                if url.startswith("https://"):
+                    external_hits.append(url)
+                    route.fulfill(
+                        status=200,
+                        content_type="text/html; charset=utf-8",
+                        body=f"<!doctype html><html><body><h1>Mock Official</h1><p>{url}</p></body></html>",
+                    )
+                else:
+                    route.continue_()
+
+            context.route("**/*", intercept_external)
+            page = context.new_page()
+            page_errors = []
+            page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+
+            # Load all tabs and confirm zero outbound network requests before clicking a link.
+            for tab in ("home", "models", "events", "changes", "runs"):
+                page.goto(f"{base}/#{tab}")
+                selector = ".overview-table" if tab == "home" else "table.data-table"
+                page.wait_for_selector(selector, timeout=7000)
+                assert page.locator('a.ref:not([target="_blank"])').count() == 0
+                assert page.locator('a.model-page:not([target="_blank"])').count() == 0
+                assert page.locator('a.model-page:not([rel*="noopener"])').count() == 0
+            assert external_hits == [], f"Unexpected outbound requests before click: {external_hits}"
+
+            # D-01 shows only the vendor and local detail actions.
+            page.goto(f"{base}/#home")
+            page.wait_for_selector(".overview-table", timeout=7000)
+            page.locator("#query").fill("gpt-4.1")
+            official = "https://developers.openai.com/api/docs/models/gpt-4.1"
+            link = page.locator(f'.overview-table a.model-page[href="{official}"]')
+            link.wait_for()
+            row = link.locator("xpath=ancestor::td")
+            assert "GPT-4.1" in row.inner_text() and "gpt-4.1" in row.inner_text()
+            assert row.locator("a.model-page").count() == 1
+            assert row.locator("a.detail").count() == 1
+            assert row.locator("a").count() == 2
+            for button in row.locator("a").all():
+                assert not button.inner_text().strip()
+                assert button.locator("svg").count() == 1
+                assert button.get_attribute("aria-label")
+                assert button.get_attribute("data-tip")
+            link.hover()
+            assert official in page.locator("#tooltip").inner_text()
+            with context.expect_page() as opened:
+                link.locator("svg").click()
+            tab = opened.value
+            tab.wait_for_load_state("domcontentloaded")
+            assert tab.url == official
+            tab.close()
+            assert page.url.endswith("#home")
+            page.locator("#query").fill("")
+            page.evaluate("""() => {
+                const m = db.models.find(item => item.vendor === "google" && item.model_id === "gemini-3-flash-preview");
+                m.provenance.display_name = { ...m.provenance.display_name, locator: "Catalog Name Cell" };
+                m.provenance.model_id = { ...m.provenance.model_id, locator: "Catalog Endpoint Cell" };
+                const ct = {
+                    ...m,
+                    model_id: "gemini-3.1-pro-preview-customtools",
+                    display_name: "Gemini 3.1 Pro Customtools",
+                    model_page: {
+                        url: "https://aistudio.google.com/docs/models/gemini-3.1-pro-preview#gemini-31-pro-preview-customtools",
+                        kind: "section",
+                        basis: "detail_section",
+                    },
+                };
+                db.models.push(ct);
+                m.replacement_models = { status: "ok", values: ["gemini-omni-1.2-flash"] };
+                m.provenance.replacement_models = [
+                    { model_id: "gemini-omni-1.2-flash", evidence: m.provenance.model_id }
+                ];
+                // Inject unsafe model_page entries (10-B client-side guard)
+                const bad = [
+                    "javascript:alert(1)",
+                    "https://aistudio.google.com.invalid/docs/models/x",
+                    "https://user:pass@aistudio.google.com/docs/models/x",
+                    "https://aistudio.google.com/docs/models/x.md",
+                    "https://aistudio.google.com/docs/models/../pricing",
+                    "https://aistudio.google.com/docs/models/x#:~:text=abc",
+                ];
+                for (let i = 0; i < bad.length; i++) {
+                    db.models.push({
+                        ...m,
+                        replacement_models: null,
+                        model_id: "unsafe-" + i,
+                        display_name: "<img src=x onerror=window.__xss=1>Unsafe " + i,
+                        model_page: { url: bad[i], kind: "page", basis: "test" },
+                    });
+                }
+                render();
+            }""")
+            assert page.evaluate("() => window.__xss") is None
+            assert page.locator("tbody img").count() == 0
+            for i in range(6):
+                unsafe_row = page.locator(".overview-table tbody tr").filter(has_text=f"unsafe-{i}").first
+                assert unsafe_row.locator("a.model-page").count() == 0
+                assert unsafe_row.locator("a.model-index").count() == 0
+                assert "ยังไม่พบหน้าเฉพาะรุ่น" not in unsafe_row.inner_text()
+
+            # Keep evidence on D-03 even when the name and ID have distinct sources.
+            flash_row = page.locator(".overview-table tbody tr").filter(has_text="gemini-3-flash-preview").first
+            assert flash_row.locator("a.ref, a.raw").count() == 0
+            assert flash_row.locator("td:last-child a").count() == 2
+            assert flash_row.locator('a.model-page[href="https://aistudio.google.com/docs/models/gemini-omni-flash"]').count() == 1
+            assert flash_row.locator("td:last-child a.detail").count() == 1
+
+            # The single icon opens the section with its full #anchor.
+            ct_row = page.locator(".overview-table tbody tr").filter(has_text="gemini-3.1-pro-preview-customtools").first
+            expected_ct = "https://aistudio.google.com/docs/models/gemini-3.1-pro-preview#gemini-31-pro-preview-customtools"
+            with context.expect_page() as pop_info:
+                ct_row.locator("a.model-page").first.click()
+            pop = pop_info.value
+            pop.wait_for_load_state("domcontentloaded")
+            assert pop.url == expected_ct
+            pop.close()
+            assert page.url.endswith("#home")
+
+            # Keyboard Enter on the same model action
+            ct_link = ct_row.locator("td:first-child a.model-page")
+            ct_row.locator("td:first-child a.detail").focus()
+            ct_link.focus()
+            assert expected_ct in page.locator("#tooltip").inner_text()
+            with context.expect_page() as pop_info:
+                page.keyboard.press("Enter")
+            pop = pop_info.value
+            pop.wait_for_load_state("domcontentloaded")
+            assert pop.url == expected_ct
+            pop.close()
+            assert page.url.endswith("#home")
+
+            # 2. D-02: column hiding preserves a.detail, whitespace click opens D-03, link/icon click stays on #models
+            page.goto(f"{base}/#models")
+            page.wait_for_selector("table.data-table", timeout=5000)
+            page.locator('select[data-filter="vendor"]').select_option("google")
+            page.locator('[data-action="columns"]').click()
+            page.locator('input[data-col="display_name"]').uncheck()
+            omni_row = page.locator("tbody tr").filter(has_text="gemini-omni-1.2-flash").first
+            assert omni_row.locator("a.detail").is_visible()
+            assert omni_row.locator("td.pin a.model-action").evaluate_all(
+                "(buttons) => buttons.length === 3 && new Set(buttons.map(b => b.offsetTop)).size === 1"
+            )
+            proof_link = omni_row.locator("a.ref-action").first
+            expected_proof = proof_link.get_attribute("href")
+            with context.expect_page() as pop_info:
+                proof_link.click()
+            pop_proof = pop_info.value
+            pop_proof.wait_for_load_state("domcontentloaded")
+            assert pop_proof.url == expected_proof
+            pop_proof.close()
+            assert page.url.endswith("#models")
+            # Clicking model-page link opens exact official URL in new tab, keeps #models
+            with context.expect_page() as pop_info:
+                omni_row.locator("a.model-page").first.click()
+            pop_omni = pop_info.value
+            pop_omni.wait_for_load_state("domcontentloaded")
+            assert pop_omni.url == "https://aistudio.google.com/docs/models/gemini-omni-flash"
+            pop_omni.close()
+            assert page.url.endswith("#models")
+            # Whitespace click on row opens D-03; back preserves vendor filter
+            omni_row.locator("td").nth(1).click()
+            page.wait_for_selector(".model-meta-ribbon", timeout=5000)
+            assert "#detail/google%2Fgemini-omni-1.2-flash" in page.url
+            assert page.locator('#title a.model-page[href="https://aistudio.google.com/docs/models/gemini-omni-flash"]').count() == 1
+            assert page.locator('.model-meta-ribbon a.model-page[href="https://aistudio.google.com/docs/models/gemini-omni-flash"]').count() == 1
+            for area in ("#title", ".model-meta-ribbon"):
+                assert page.locator(f"{area} a.ref-action").count() == 1
+                assert page.locator(f"{area} a.raw").count() == 0
+            page.locator('#detail-back a[href="#models"]').click()
+            page.wait_for_selector("table.data-table", timeout=5000)
+            assert page.locator('select[data-filter="vendor"]').input_value() == "google"
+
+            # Re-enable display_name and check CSV equivalence (no ↗ or HTML)
+            page.locator('input[data-col="display_name"]').check()
+            with page.expect_download() as dl:
+                page.locator('[data-action="csv"]').first.click()
+            d02_csv = list(csv.DictReader(io.StringIO(dl.value.path().read_bytes().decode("utf-8-sig"))))
+            assert len(d02_csv) >= 18
+            for row in d02_csv:
+                assert "↗" not in row["model_id"] and "↗" not in row["display_name"]
+                assert "<a " not in row["model_id"] and "<a " not in row["display_name"]
+                assert "<span" not in row["model_id"] and "<span" not in row["display_name"]
+                if not row["model_id"].startswith("unsafe-"):
+                    assert "<" not in row["model_id"] and "<" not in row["display_name"]
+                assert row["source_url"] and row["fetched_at"]
+
+            # 3. D-03: DeepSeek exposes a shared table, not a standalone page.
+            page.goto(f"{base}/#detail/deepseek%2Fdeepseek-v4-pro")
+            page.wait_for_selector(".model-meta-ribbon", timeout=5000)
+            assert page.locator("#title a.model-page").count() == 0
+            assert page.locator(".model-meta-ribbon a.model-page").count() == 0
+            assert page.locator("#title a.catalog-page").count() == 0
+            assert "ยังไม่พบหน้าเฉพาะรุ่น" not in page.locator("#title").inner_text()
+            assert page.locator("#title a.model-index").get_attribute("href") == (
+                "https://api-docs.deepseek.com/quick_start/pricing#:~:text=deepseek-v4-pro"
+            )
+            assert page.locator("#title a.ref-action").count() == 1
+            assert page.locator("#title a.raw").count() == 0
+
+            # 4. D-03 on a model without page (Perplexity): shows secondary catalog link
+            page.goto(f"{base}/#detail/perplexity%2Fopenai%2Fgpt-5.5")
+            page.wait_for_selector(".model-meta-ribbon", timeout=5000)
+            assert page.locator("#title a.model-page").count() == 0
+            assert page.locator("#title a.model-index").get_attribute("href") == (
+                "https://docs.perplexity.ai/docs/agent-api/models#:~:text=openai%2Fgpt-5.5"
+            )
+
+            # 5. D-04 comparison headers (no links nested inside remove buttons) & D-05 removed model
+            page.goto(f"{base}/#events")
+            page.wait_for_selector("table.data-table", timeout=5000)
+            picker = page.locator('select[data-filter="historyModel"]')
+            picker.select_option("google/gemini-3-flash-preview")
+            page.wait_for_selector('table[aria-label="ราคาตามวันตรวจ"]', timeout=5000)
+            picker.select_option("google/gemini-omni-1.2-flash")
+            comp_table = page.locator('table[aria-label="ราคาเทียบรายรอบ"]')
+            comp_table.wait_for(state="attached", timeout=5000)
+            assert page.locator('button[data-action="remove-history-model"] a').count() == 0
+            assert comp_table.locator("thead th a.model-page").count() == 2
+            assert comp_table.locator("thead th a.detail").count() == 2
+            assert comp_table.locator("thead th a.ref-action").count() == 2
+
+            page.goto(f"{base}/#changes")
+            page.wait_for_selector("table.data-table", timeout=5000)
+            page.evaluate("""() => {
+                const sample = db.changes.find(c => c.vendor === "google");
+                db.changes.unshift({
+                    ...sample,
+                    vendor: "google",
+                    model_id: "removed-legacy-model-999",
+                    change: "removed_model",
+                    field: "model_id",
+                    old_value: "removed-legacy-model-999",
+                    new_value: null,
+                });
+                render();
+            }""")
+            rem_row = page.locator("tbody tr").filter(has_text="removed-legacy-model-999").first
+            assert rem_row.locator("a.model-page").count() == 0
+            assert rem_row.locator("a.detail").count() == 0
+            assert rem_row.locator("a.ref-action").count() == 1
+
+            # 6. Narrow viewport + light/dark themes zero overflow & visible focus
+            for mode_name in ("ธีมสว่าง", "ธีมมืด"):
+                page.locator("#theme summary").click()
+                page.locator("#theme").get_by_role("button", name=mode_name).click()
+                page.set_viewport_size({"width": 390, "height": 844})
+                for tab in ("home", "models", "events", "changes", "runs"):
+                    page.goto(f"{base}/#{tab}")
+                    page.wait_for_selector("#view > *", timeout=5000)
+                    assert page.evaluate(
+                        "() => document.documentElement.scrollWidth <= window.innerWidth"
+                    ), f"Horizontal overflow on #{tab} in {mode_name} at 390px"
+            page.set_viewport_size({"width": 1400, "height": 920})
+
+            # 7. 10-E Performance: 1,000 models render < 2.0s and 10,000-row CSV < 5.0s
+            page.goto(f"{base}/#models")
+            page.wait_for_selector("#query", timeout=5000)
+            render_ms = page.evaluate("""() => {
+                const base = db.models.find(m => m.vendor === "google" && m.model_page);
+                db.models = Array.from({length: 1000}, (_, i) => ({
+                    ...base,
+                    model_id: "perf-model-" + i,
+                    display_name: "Perf Model " + i,
+                }));
+                const t0 = performance.now();
+                render();
+                return performance.now() - t0;
+            }""")
+            assert render_ms < 2000, f"D-02 1000-model render took {render_ms:.1f}ms"
+            with page.expect_download() as dl:
+                csv_ms = page.evaluate("""() => {
+                    const t = tables[0];
+                    t.rows = Array(10).fill(t.rows).flat();
+                    const t0 = performance.now();
+                    saveCSV(t);
+                    return performance.now() - t0;
+                }""")
+            assert csv_ms < 5000, f"CSV 10k export took {csv_ms:.1f}ms"
+            csv_lines = dl.value.path().read_bytes().decode("utf-8-sig").splitlines()
+            assert len(csv_lines) == 10001
+
+            assert not page_errors, page_errors
             browser.close()
     finally:
         server.should_exit = True

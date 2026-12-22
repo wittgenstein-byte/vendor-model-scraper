@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import httpx
+from source_bodies import source_text
 from synthetic_vendor_rules import table_rows, text
 from synthetic_vendor_rules.alibaba import (
     REGION,
@@ -27,7 +28,9 @@ from test_alibaba_synthetic import (
 import core.collect
 from core.app import database, run
 from core.history import latest
-from core.sources import Fetcher, read_raw, vendors
+from core.sources import Fetcher, vendors
+
+capture_documents = True
 
 VENDOR = CONFIG["vendor"]
 PAGES = {
@@ -165,7 +168,8 @@ def test_alibaba_six_sources_and_recovery(tmp_path, monkeypatch):
         assert model["reasoning"]["default"] == "medium"
         proof = model["provenance"]["context_window"]
         assert urlsplit(proof["source_url"]).path == "/models/test3-8-flash.md"
-        assert proof["excerpt"] in read_raw(tmp_path, proof["raw_sha256"])
+        assert proof["excerpt"] in source_text(proof["raw_sha256"])
+        assert not (tmp_path / "raw").exists()
         assert len(model["prices"]) == 9
         assert all(p["region"] == REGION for p in model["prices"])
 

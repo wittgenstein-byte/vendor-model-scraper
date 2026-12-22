@@ -963,6 +963,100 @@ def pricing(doc):
             yield row
 
 
+_MODEL_PAGE_LINK = re.compile(
+    r"\[[^\]]+\]\(((?:https://aistudio\.google\.com)?/docs/models/([\w.-]+))(?:\.md)?\)"
+)
+_DETAIL_SOURCE_URL = re.compile(
+    r"^https://aistudio\.google\.com/docs/models/([\w.-]+)\.md$"
+)
+
+
+def _google_catalog_link(model):
+    for field in ("display_name", "model_id"):
+        ev = (model.get("provenance") or {}).get(field) or {}
+        url = ev.get("source_url") or ""
+        if url != "https://aistudio.google.com/docs/models.md":
+            continue
+        match = _MODEL_PAGE_LINK.search(ev.get("excerpt") or "")
+        if match:
+            return {
+                "url": f"https://aistudio.google.com/docs/models/{match[2]}",
+                "kind": "page",
+                "basis": "catalog_link",
+                "base_url": url,
+            }
+    return None
+
+
+def _google_detail_source(mid, model, sources):
+    for field in ("display_name", "model_id"):
+        ev = (model.get("provenance") or {}).get(field) or {}
+        url = ev.get("source_url") or ""
+        if _DETAIL_SOURCE_URL.fullmatch(url) and ev.get("raw_sha256"):
+            return url, ev["raw_sha256"]
+    for src in sources:
+        if (
+            src.get("source") == "detail"
+            and src.get("status") in (200, "200")
+            and src.get("sha")
+            and mid in (src.get("model_ids") or ())
+            and _DETAIL_SOURCE_URL.fullmatch(src.get("url") or "")
+        ):
+            return src["url"], src["sha"]
+    return None, None
+
+
+def resolve_model_pages(models, sources, raw_docs):
+    result = {}
+    for mid, model in models.items():
+        cat = _google_catalog_link(model)
+        if cat:
+            result[mid] = {"candidates": [cat], "reason": ""}
+            continue
+        detail_url, sha = _google_detail_source(mid, model, sources)
+        if not detail_url:
+            result[mid] = {"candidates": [], "reason": "no_model_page"}
+            continue
+        slug = _DETAIL_SOURCE_URL.fullmatch(detail_url)[1]
+        text = raw_docs.get(sha) or ""
+        heading = re.search(
+            r"(?m)^#{2,3}\s+"
+            + re.escape(mid)
+            + r"\s+\{#([A-Za-z0-9][A-Za-z0-9._-]*)\}\s*$",
+            text,
+        )
+        if heading:
+            anchor = heading[1]
+            result[mid] = {
+                "candidates": [
+                    {
+                        "url": f"https://aistudio.google.com/docs/models/{slug}#{anchor}",
+                        "kind": "section",
+                        "basis": "detail_section",
+                        "base_url": detail_url,
+                    }
+                ],
+                "reason": "",
+            }
+            continue
+        # Only a standalone detail page explicitly declaring this exact model ID qualifies without anchor.
+        if slug == mid:
+            result[mid] = {
+                "candidates": [
+                    {
+                        "url": f"https://aistudio.google.com/docs/models/{slug}",
+                        "kind": "page",
+                        "basis": "detail_doc",
+                        "base_url": detail_url,
+                    }
+                ],
+                "reason": "",
+            }
+            continue
+        result[mid] = {"candidates": [], "reason": "missing_anchor"}
+    return result
+
+
 def parse(source_id, raw_document):
     if source_id == "card":
         result = []

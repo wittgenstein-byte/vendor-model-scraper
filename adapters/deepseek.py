@@ -795,6 +795,41 @@ def combine(fragments):
             has_output_default.add(mid)
 
 
+_OWN_MODEL_LINK = re.compile(
+    r"\[[^\]]+\]\(((?:https://api-docs\.deepseek\.com)?/models/([a-zA-Z0-9][a-zA-Z0-9._-]*)(?:#([a-zA-Z0-9][a-zA-Z0-9._-]*))?)\)"
+)
+
+
+def resolve_model_pages(models, sources, raw_docs):
+    result = {}
+    for mid, model in models.items():
+        candidates = []
+        for field in ("model_id", "display_name"):
+            ev = (model.get("provenance") or {}).get(field) or {}
+            src_url = ev.get("source_url") or ""
+            if not src_url.startswith("https://api-docs.deepseek.com/"):
+                continue
+            match = _OWN_MODEL_LINK.search(ev.get("excerpt") or "")
+            if match:
+                slug, frag = match[2], match[3]
+                url = f"https://api-docs.deepseek.com/models/{slug}"
+                if frag:
+                    url += f"#{frag}"
+                candidates.append(
+                    {
+                        "url": url,
+                        "kind": "section" if frag else "page",
+                        "basis": "catalog_link",
+                        "base_url": src_url,
+                    }
+                )
+        result[mid] = {
+            "candidates": candidates,
+            "reason": "" if candidates else "shared_pricing_table",
+        }
+    return result
+
+
 def parse(source_id, raw_document):
     parsers = {
         "pricing": pricing,

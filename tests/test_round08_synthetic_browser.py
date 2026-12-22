@@ -65,11 +65,6 @@ def test_round08_modes_and_price_basis_in_dashboard(tmp_path):
                 "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?)",
                 (name, vendor, TIME, TIME, "success", 1, 0, 0, "fixture"),
             )
-        for sha_path in (tmp_path / "raw").glob("*.gz"):
-            db.execute(
-                "INSERT INTO source_fetches VALUES (?,?,?,?,?)",
-                ("synthetic-second", vendor, sha_path.stem, TIME, "{}"),
-            )
         save(db, "synthetic-first", vendor, [previous], {}, TIME)
         save(db, "synthetic-second", vendor, [current], {MID: previous}, TIME)
         db.commit()
@@ -129,9 +124,8 @@ def test_round08_modes_and_price_basis_in_dashboard(tmp_path):
         mode_row = page.locator("tr").filter(has_text="Max input · thinking")
         mode_row.wait_for()
         assert "730,000" in mode_row.inner_text()
-        archived = client.get(mode_row.locator("a.raw").get_attribute("href"))
-        assert archived.headers["content-type"].startswith("text/plain")
-        assert "730,000" in archived.text
+        assert mode_row.locator("a.ref").get_attribute("href").split("#")[0].endswith("/detail.md")
+        assert not (tmp_path / "raw").exists()
         detail_rows = export(
             page.locator('#view [data-action="csv"]').first, "synthetic-D03.csv"
         )

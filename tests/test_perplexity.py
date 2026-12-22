@@ -5,6 +5,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
+from source_bodies import capture_body, source_text
 
 from adapters.perplexity import parse
 from core.app import database, run
@@ -17,12 +18,12 @@ from core.sources import (
     Document,
     Replay,
     Unavailable,
-    archive,
-    read_raw,
     trusted,
     vendors,
 )
 from web.app import create_app
+
+capture_documents = True
 
 FIXTURE_DIR = ROOT / "tests/fixtures/perplexity"
 
@@ -82,15 +83,13 @@ def verify_proof(proof, cfg, root):
         assert isinstance(proof.get(key), str) and proof[key].strip(), key
     assert trusted(proof["source_url"], cfg)
     assert len(proof["excerpt"]) <= 300
-    raw = read_raw(root, proof["raw_sha256"])
+    raw = source_text(proof["raw_sha256"])
     assert proof["excerpt"] in raw
 
 
-def test_perplexity_config_disabled_and_fixtures_sanitized():
-    # SRS §11: disabled by default pending live Terms/AUP approval.
-    assert "perplexity" not in vendors()
-    cfg = vendors(include_disabled=True)["perplexity"]
-    assert cfg["enabled"] is False
+def test_perplexity_config_and_fixtures_sanitized():
+    cfg = vendors()["perplexity"]
+    assert cfg["enabled"] is True
     assert cfg["official_domains"] == ["docs.perplexity.ai"]
     assert cfg["token_abbrev_base"] is None
     assert cfg["not_published"] == ["max_input_tokens", "knowledge_cutoff"]
@@ -387,11 +386,11 @@ def test_perplexity_fr09_evidence_and_v12_currency_downgrade(tmp_path):
         b"> | - | - | - |\n"
         b"> | `perplexity/hydra-1-flash` | 0.15 | 0.50 |\n"
     )
-    sha, text, _ = archive(tmp_path, body)
+    sha, text, _ = capture_body(body)
     doc = Document(url, "http_markdown", text, "2026-12-18T04:13:11Z", sha)
     rows = parse("models", doc)
     assert len(rows) == 1
-    docs = {(sha, url, doc.at, doc.method)}
+    docs = {(sha, url, doc.at, doc.method): source_text(sha)}
 
     # FR-09 / V-14 / V-15: missing, untrusted domain, or mismatched excerpt -> parse_failed.
     for tamper in (
@@ -403,14 +402,14 @@ def test_perplexity_fr09_evidence_and_v12_currency_downgrade(tmp_path):
     ):
         copy = deepcopy(rows)
         tamper(copy[0])
-        merged = merge(cfg, copy, {}, tmp_path, docs, "2026-12-18")[0]
+        merged = merge(cfg, copy, {}, docs, "2026-12-18")[0]
         assert merged["context_window"] == {"status": "parse_failed"}
         assert merged["validation"]["result"] == "error"
 
     # Bad price evidence -> price downgraded to parse_failed + V-13/V-14 error.
     bad_price = deepcopy(rows)
     bad_price[0]["prices"][0]["evidence"]["excerpt"] = "not in raw document"
-    merged_price = merge(cfg, bad_price, {}, tmp_path, docs, "2026-12-18")[0]
+    merged_price = merge(cfg, bad_price, {}, docs, "2026-12-18")[0]
     assert merged_price["prices"][0]["status"] == "parse_failed"
     assert merged_price["prices_status"] == "parse_failed"
     assert merged_price["validation"]["result"] == "error"
@@ -423,15 +422,14 @@ def test_perplexity_fr09_evidence_and_v12_currency_downgrade(tmp_path):
         "> | - | - | - |\n"
         "> | `perplexity/sonar` | €0.25 | €2.50 |\n"
     ).encode()
-    eur_sha, eur_text, _ = archive(tmp_path, eur_body)
+    eur_sha, eur_text, _ = capture_body(eur_body)
     eur_doc = Document(url, "http_markdown", eur_text, "2026-12-18T04:13:11Z", eur_sha)
     eur_rows = parse("models", eur_doc)
     eur_model = merge(
         cfg,
         eur_rows,
         {},
-        tmp_path,
-        {(eur_sha, url, eur_doc.at, eur_doc.method)},
+        {(eur_sha, url, eur_doc.at, eur_doc.method): source_text(eur_sha)},
         "2026-12-18",
     )[0]
     assert eur_model["prices_status"] == "parse_failed"
@@ -529,7 +527,7 @@ def test_perplexity_kr02_price_history_replay(tmp_path):
                     "| **`web_search` (standard)** | \\$0.003 per invocation |",
                 )
             assert updated != raw
-            sha, text, _ = archive(self.root, updated.encode("utf-8"))
+            sha, text, _ = capture_body(updated.encode("utf-8"))
             self.record(
                 {
                     "source": source["id"],

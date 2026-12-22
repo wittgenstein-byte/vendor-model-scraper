@@ -1,18 +1,22 @@
 import pytest
+from source_bodies import capture_body, source_text
 
 from adapters.google import parse
 from core.app import database, run
 from core.collect import collect
 from core.history import latest
 from core.models import normalize_amount, tokens
-from core.sources import ROOT, Document, Replay, Unavailable, archive, read_raw, vendors
+from core.sources import ROOT, Document, Replay, Unavailable, vendors
+
+capture_documents = True
+
 
 
 @pytest.fixture
 def captured(tmp_path):
     log = []
     f = Replay(ROOT / "tests/fixtures/google", tmp_path, log.append)
-    status, models = collect(vendors()["google"], f, tmp_path, "2026-12-18", log.append)
+    status, models = collect(vendors()["google"], f, "2026-12-18", log.append)
     assert status == "success"
     return {m["model_id"]: m for m in models}
 
@@ -51,7 +55,7 @@ def test_carbon(captured, tmp_path):
         "contributor",
     }
     for e in list(m["provenance"].values()) + [p["evidence"] for p in m["prices"]]:
-        raw = read_raw(tmp_path, e["raw_sha256"])
+        raw = source_text(e["raw_sha256"])
         assert e["excerpt"] in raw
 
 
@@ -199,7 +203,7 @@ def test_fr15_model_and_price_boundaries(tmp_path):
                 if source["id"] not in data:
                     raise Unavailable("synthetic source omitted")
                 at = "2026-12-18T10:00:00Z"
-                sha, raw, _ = archive(tmp_path, data[source["id"]].encode())
+                sha, raw, _ = capture_body(data[source["id"]].encode())
                 return Document(url, source["method"], raw, at, sha, ids)
 
         return run(tmp_path, factory=lambda *_: Fixture(), configs={"google": config})[

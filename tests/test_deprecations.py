@@ -5,12 +5,15 @@ from html import escape
 
 import pytest
 from fastapi.testclient import TestClient
+from source_bodies import capture_body, source_text
 
 from core.app import database, run
 from core.history import cleanup, latest
 from core.models import DEPRECATION_FIELDS
-from core.sources import ROOT, Document, Replay, Unavailable, archive, read_raw
+from core.sources import ROOT, Document, Replay, Unavailable
 from web.app import create_app
+
+capture_documents = True
 
 MID = "gemini-4-carbon"
 AT = "2026-12-18T04:12:53.924770Z"
@@ -42,7 +45,7 @@ def confirmation(date, action="will be [shut\n    down](/docs/deprecations) on")
 
 @pytest.fixture
 def run_notice(tmp_path):
-    def replay(schedule_page, release_notes="", corrupt=False):
+    def replay(schedule_page, release_notes=""):
         class Notices(Replay):
             def get(self, source, url, ids=()):
                 if source["id"] not in ("deprecations", "release_notes"):
@@ -52,7 +55,7 @@ def run_notice(tmp_path):
                 )
                 if body is None:
                     raise Unavailable("503")
-                sha, raw, _ = archive(self.root, body.encode())
+                sha, raw, _ = capture_body(body.encode())
                 self.record(
                     {
                         "source": source["id"],
@@ -62,8 +65,6 @@ def run_notice(tmp_path):
                         "fetched_at": AT,
                     }
                 )
-                if corrupt and source["id"] == "deprecations":
-                    raw = raw.replace("May 2027", "June 2027")
                 return Document(url, source["method"], raw, AT, sha, ids)
 
         def factory(config, root, record):
@@ -130,10 +131,10 @@ def test_earliest_confirmed_and_replacement_provenance(tmp_path, run_notice):
     for item in proofs["replacement_models"]:
         evidence = item["evidence"]
         assert item["model_id"] in evidence["excerpt"]
-        assert evidence["excerpt"] in read_raw(tmp_path, evidence["raw_sha256"])
+        assert evidence["excerpt"] in source_text(evidence["raw_sha256"])
 
 
-def test_routing_and_missing_evidence(run_notice):
+def test_routing_and_missing_evidence(run_notice, monkeypatch):
     notice = schedule(
         (MID, "May 2027", "\x60gemini-5-pro\x60"),
         (
@@ -143,7 +144,21 @@ def test_routing_and_missing_evidence(run_notice):
         ),
         ("gemini-3.1-flash-lite", "February 30, 2027", ""),
     )
-    models, _ = run_notice(notice, corrupt=True)
+    from adapters import google
+
+    parse = google.parse
+
+    def tamper(source_id, document):
+        rows = parse(source_id, document)
+        if source_id == "deprecations":
+            for row in rows:
+                for _, _, proof in row.get("deprecation", {}).get("earliest_shutdown_date", ()):
+                    if proof:
+                        proof["excerpt"] = "absent from this document"
+        return rows
+
+    monkeypatch.setattr(google, "parse", tamper)
+    models, _ = run_notice(notice)
     assert models[MID]["earliest_shutdown_date"]["status"] == "parse_failed"
     assert "earliest_shutdown_date" not in models[MID]["provenance"]
     model = models["gemini-4-neon"]
@@ -219,8 +234,8 @@ def test_outage_recovery_and_repeat_keep_earliest_and_history(tmp_path, run_noti
     assert not repeated
 
     with database(tmp_path) as db:
-        cleanup(db, tmp_path, "2028-01-01T00:00:00+00:00")
-    assert "May 14, 2027" in read_raw(tmp_path, date["old_evidence"]["raw_sha256"])
+        cleanup(db, "2028-01-01T00:00:00+00:00")
+    assert "May 14, 2027" in source_text(date["old_evidence"]["raw_sha256"])
 
 
 @pytest.mark.browser
@@ -268,16 +283,20 @@ def test_dashboard_deprecation_links(tmp_path, run_notice):
             .split("#")[0]
             .endswith("/changelog.md")
         )
-        assert replacements.locator("a.ref").all_inner_texts() == [
+        assert replacements.locator(".model-plain").all_inner_texts() == [
             "gemini-5-flash",
             "gemini-5-pro",
         ]
-        assert replacements.locator("a.raw").count() == 2
+        for mid in ("gemini-5-flash", "gemini-5-pro"):
+            link = replacements.locator(f'a.ref[aria-label*="{mid}"]')
+            assert link.locator("svg").count() == 1
+            assert link.get_attribute("href").split("#")[0].endswith("/deprecations")
+        assert replacements.locator("a.ref-action").count() == 2
         for raw in (earliest, confirmed, replacements):
-            for href in raw.locator("a.raw").evaluate_all(
+            for href in raw.locator("a.ref-action").evaluate_all(
                 "(links) => links.map(link => link.getAttribute('href'))"
             ):
-                assert client.get(href).is_success
+                    assert href.startswith("https://aistudio.google.com/")
 
         page.goto("http://localhost/#changes")
         change = page.get_by_role("row").filter(has_text="วันปิดที่ยืนยันแล้ว").first

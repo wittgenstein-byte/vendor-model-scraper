@@ -1,6 +1,6 @@
 import { renderIsolated } from "../components/boundary.js";
 import { buildRow, cell, fieldCell } from "../components/cells.js";
-import { matchesFilters, renderFilterBar, renderSelect } from "../components/filters.js";
+import { matchesFilters, renderFilterBar, renderModelSearch, renderSelect } from "../components/filters.js";
 import { renderTable } from "../components/table.js";
 import { FIELD_NAMES } from "../constants.js";
 import {
@@ -13,6 +13,7 @@ import {
   renderEvidenceLink,
   tag,
 } from "../format.js";
+import { icon } from "../icons.js";
 import { resolveReferenceDay } from "../schema.js";
 
 export const MODEL_COLUMNS = Object.freeze([
@@ -122,7 +123,7 @@ export function renderModelsTable(state, ctx) {
   return renderTable(
     {
       id: "models",
-      title: "โมเดล · Standard Paid / ล้าน token",
+      title: "โมเดล · Standard Paid / 1M tokens",
       keys: MODEL_COLUMNS.filter((k) => visible.has(k)),
       rows,
     },
@@ -137,11 +138,11 @@ export function renderModelsView(state, ctx) {
   const filters = state.filters;
 
   const extra =
-    `<input type="search" id="query" placeholder="ค้นหา Model ID หรือชื่อ" value="${esc(filters.q || "")}">` +
+    renderModelSearch(filters.q) +
     renderSelect("category", "ทุกประเภท", all.map((m) => m.category), { filters, vendors: db.vendors }) +
     renderSelect("lifecycle", "ทุกสถานะรุ่น", all.map((m) => m.lifecycle), { filters, vendors: db.vendors }) +
     renderSelect("validation", "ทุกผลตรวจ", ["pass", "warning", "error"], { filters, vendors: db.vendors }) +
-    `<button type="button" data-action="columns">คอลัมน์</button>`;
+    `<button type="button" data-action="columns" aria-expanded="${Boolean(filters.columns)}">${icon("columns-3", { size: 14 })}<span>คอลัมน์</span></button>`;
 
   let html = renderFilterBar(extra, false, { filters, vendors: db.directory ?? db.vendors });
   if (filters.columns) {

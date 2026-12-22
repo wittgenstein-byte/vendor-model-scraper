@@ -1,16 +1,18 @@
 import importlib
 from collections import defaultdict
 
+from .links import resolve_vendor_links
 from .models import merge
 from .sources import Unavailable, allowed
 
 
-def collect(config, fetcher, root, day, report):
+def collect(config, fetcher, day, report):
     adapter = importlib.import_module("adapters." + config["vendor"])
     sources = {s["id"]: s for s in config["sources"]}
     queue = {(s["id"], s["url"]): [] for s in sources.values() if "{" not in s["url"]}
     fragments = []
-    documents = set()
+    documents = {}
+    sources_seen = []
     failed = defaultdict(set)
     failures = defaultdict(list)
     required_failure = False
@@ -45,7 +47,17 @@ def collect(config, fetcher, root, day, report):
                 required_failure = True
                 break
             continue
-        documents.add((doc.sha, doc.url, doc.at, doc.method))
+        documents[(doc.sha, doc.url, doc.at, doc.method)] = doc.text
+        sources_seen.append(
+            {
+                "source": sid,
+                "sha": doc.sha,
+                "url": doc.url,
+                "status": 200,
+                "fetched_at": doc.at,
+                "model_ids": list(ids),
+            }
+        )
         rows = adapter.parse(sid, doc)
         for row in rows:
             row["source"] = sid
@@ -77,4 +89,13 @@ def collect(config, fetcher, root, day, report):
         return "source_unavailable", []
     if hasattr(adapter, "combine"):
         adapter.combine(fragments)
-    return "success", merge(config, fragments, failed, root, documents, day, failures)
+    models = merge(config, fragments, failed, documents, day, failures)
+    pages = resolve_vendor_links(
+        config,
+        {m["model_id"]: m for m in models},
+        sources_seen,
+        {key[0]: body for key, body in documents.items()},
+    )
+    for model in models:
+        model["model_page"] = pages[model["model_id"]]
+    return "success", models

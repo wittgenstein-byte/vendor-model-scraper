@@ -1,10 +1,11 @@
 import json
 
 import pytest
+from source_bodies import capture_body
 
 from core.app import database, run
 from core.evidence import evidence_error
-from core.sources import Document, archive, vendors
+from core.sources import Document, vendors
 from scripts.acceptance import COLUMNS, REVIEWS, build, csv_read, csv_write, summarize
 
 
@@ -84,21 +85,20 @@ def test_repeatable_historical_pack_and_review_validation(tmp_path):
 def test_evidence_issues_and_short_samples(tmp_path):
     config = vendors()["google"]
     url = config["sources"][0]["url"]
-    sha, body, _ = archive(tmp_path, b"synthetic source")
+    sha, body, _ = capture_body(b"synthetic source")
     doc = Document(url, "http_markdown", body, "2026-12-18T10:00:00Z", sha)
     proof = doc.evidence(body, "Endpoint")
-    documents = {(sha, url, doc.at, doc.method)}
+    documents = {(sha, url, doc.at, doc.method): body}
     for payload, expected in (
         (proof, None),
         (None, "missing_evidence"),
         ({**proof, "source_url": "https://example.invalid/a"}, "invalid_url"),
         ({**proof, "excerpt": "absent"}, "excerpt_mismatch"),
-        ({**proof, "raw_sha256": "a" * 64}, "raw_missing"),
+        ({**proof, "raw_sha256": "a" * 64}, "source_mismatch"),
         ({**proof, "fetched_at": "2026-12-19T10:00:00Z"}, "source_mismatch"),
     ):
-        assert evidence_error(payload, config, tmp_path, documents, {}) == expected
-    (tmp_path / "raw" / (sha + ".gz")).write_bytes(b"damaged gzip")
-    assert evidence_error(proof, config, tmp_path, documents, {}) == "raw_invalid"
+        assert evidence_error(payload, config, documents) == expected
+    assert not (tmp_path / "raw").exists()
 
     with database(tmp_path) as db:
         db.execute(

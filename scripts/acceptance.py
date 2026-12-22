@@ -14,12 +14,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from bs4 import BeautifulSoup
-
-from core.evidence import PROOF_FIELDS, evidence_error, requires_price_basis
+from core.evidence import PROOF_FIELDS, evidence_metadata_error, requires_price_basis
 from core.history import error_counts
 from core.models import DEPRECATION_FIELDS, FIELDS, canonical
-from core.sources import ROOT, SECRET, allowed, read_raw, vendors
+from core.sources import ROOT, SECRET, allowed, vendors
 
 DEFAULT_VENDOR = "google"
 TARGETS = {
@@ -237,121 +235,28 @@ def csv_read(path):
         return rows
 
 
-def catalog(root, run, models, sources, config):
-    index = next(
-        (
-            s
-            for s in reversed(sources)
-            if s["source"] == "models" and s.get("status") == 200
-        ),
-        None,
+def catalog(run, models, sources, config):
+    source = next(
+        (s for s in sources if s["source"] == "models"
+         and str(s.get("status")) == "200" and allowed(s.get("url"), config)),
+        {},
     )
-    rows = []
-    indexed = set()
+    rows = [{
+        "model_id": "",
+        "automatic": "review_live_catalog",
+        "reference": "Compare the official catalog with the saved model list",
+        "source_url": source.get("url"),
+        "fetched_at": source.get("fetched_at"),
+        "raw_sha256": source.get("sha"),
+    }]
     by_id = {m["model_id"]: m for m in models}
-    if index and allowed(index["url"], config):
-        try:
-            body = read_raw(root, index["sha"])
-        except (OSError, ValueError, EOFError):
-            body = ""
-        entries = re.findall(
-            r"(?m)^- \[([^\]]+)\]\(/api/docs/models/([\w.-]+)\.md\)", body
-        )
-        entries.extend(
-            re.findall(
-                r"(?m)^- \[([^\]]+)\]\(/api/docs/pricing#[^)]+\).*?Model ID: `([\w.-]+)`",
-                body,
-            )
-        )
-        if config["vendor"] == "anthropic":
-            for line in body.splitlines():
-                if not line.lstrip().startswith("|") or not re.search(
-                    r"\bClaude\b", line
-                ):
-                    continue
-                ids = re.findall(r"`(claude-[\w.-]+)`", line)
-                entries.extend((line.strip(), mid) for mid in ids)
-                if not ids and not re.search(
-                    r"\b(?:API model ID|Model ID)\b", line, re.IGNORECASE
-                ):
-                    rows.append(
-                        {
-                            "model_id": "",
-                            "automatic": "unparsed_source",
-                            "reference": line.strip(),
-                            "source_url": index["url"],
-                            "raw_sha256": index["sha"],
-                            "fetched_at": index["fetched_at"],
-                        }
-                    )
-        for label, model_id in entries:
-            state = "review_exclusion"
-            if model_id in indexed:
-                state = "duplicate_source"
-            elif model_id in by_id:
-                state = (
-                    "present" if by_id[model_id]["category"] == "text" else "non_text"
-                )
-            indexed.add(model_id)
-            rows.append(
-                {
-                    "model_id": model_id,
-                    "automatic": state,
-                    "reference": label,
-                    "source_url": index["url"],
-                    "raw_sha256": index["sha"],
-                    "fetched_at": index["fetched_at"],
-                }
-            )
-        for section, text in enumerate(body.split("## Previous models", 1)):
-            soup = BeautifulSoup(text, "html.parser")
-            for tr in soup.select("tr"):
-                cells = tr.find_all(["td", "th"])
-                if len(cells) < 2:
-                    continue
-                label = " ".join(cells[0].stripped_strings)
-                for model_id in re.findall(r"`([\w./-]+)`", cells[-1].get_text()):
-                    if model_id in indexed:
-                        state = "duplicate_source"
-                    elif model_id in by_id:
-                        state = (
-                            "present"
-                            if by_id[model_id]["category"] == "text"
-                            else "non_text"
-                        )
-                    else:
-                        state = "previous_model" if section else "review_exclusion"
-                    indexed.add(model_id)
-                    rows.append(
-                        {
-                            "model_id": model_id,
-                            "automatic": state,
-                            "reference": label,
-                            "source_url": index["url"],
-                            "raw_sha256": index["sha"],
-                            "fetched_at": index["fetched_at"],
-                        }
-                    )
-    if not indexed:
-        rows.append(
-            {
-                "model_id": "",
-                "automatic": "catalog_unavailable",
-                "reference": "Catalog raw missing or unreadable",
-            }
-        )
     for model in models:
         mid = model["model_id"]
         proof = model["provenance"].get("model_id", {})
-        if mid not in indexed:
-            rows.append(
-                dict(
-                    model_id=mid,
-                    automatic="dashboard_only",
-                    reference=proof.get("locator"),
-                    **proof,
-                )
-            )
+        rows.append(
+            dict(model_id=mid, automatic="dashboard_model",
+                 reference=proof.get("locator"), **proof)
+        )
         for alias in model.get("aliases", []):
             rows.append(
                 dict(
@@ -362,6 +267,8 @@ def catalog(root, run, models, sources, config):
                 )
             )
     for number, row in enumerate(rows):
+        if row.get("source_url") and not allowed(row["source_url"], config):
+            row["source_url"] = ""
         row["run_id"] = run
         row["item_id"] = digest(
             [run, "catalog", row["model_id"], row["reference"], number]
@@ -393,9 +300,9 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
     signatures = {
         (s.get("sha"), s.get("url"), s.get("fetched_at"), methods[s["source"]])
         for s in sources
-        if s.get("status") in (200, "200") and s.get("source") in methods
+        if str(s.get("status")) == "200" and s.get("source") in methods
     }
-    cache, values, counts = {}, [], defaultdict(Counter)
+    values, counts = [], defaultdict(Counter)
     for model in models:
         mid = model["model_id"]
         occurrences = Counter()
@@ -405,7 +312,7 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
             occurrences[fingerprint] += 1
             error = None
             if expected:
-                error = evidence_error(proof, config, root, signatures, cache)
+                error = evidence_metadata_error(proof, config, signatures)
                 if not error and not allowed(proof["source_url"], config):
                     error = "outside_source_scope"
                 count = counts[field, kind]
@@ -444,8 +351,7 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
             in {
                 "missing_evidence",
                 "invalid_url",
-                "raw_missing",
-                "raw_invalid",
+                "invalid_digest",
                 "source_mismatch",
                 "excerpt_mismatch",
                 "outside_source_scope",
@@ -455,7 +361,7 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
     picked3 = random.Random(seed).sample(pop3, min(3, len(pop3)))
     picked20 = random.Random(seed).sample(pop20, min(20, len(pop20)))
     forms = {
-        "AC-01": catalog(root, run_id, models, sources, config),
+        "AC-01": catalog(run_id, models, sources, config),
         "AC-02": [v for mid in picked3 for v in values if v["model_id"] == mid],
         "AC-08": picked20,
     }
@@ -486,9 +392,7 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
         "scrape_commit": source_commit,
         "error_counts": error_counts(run, sum("error" in s for s in sources)),
         "input_sha256": digest([run, models, payloads]),
-        "raw_status": {
-            sha: error or "pass" for sha, (_, error) in sorted(cache.items())
-        },
+        "evidence_check": "source_metadata_only",
         "populations": {"AC-02": pop3, "AC-08": [v["item_id"] for v in pop20]},
         "samples": {"AC-02": picked3, "AC-08": [v["item_id"] for v in picked20]},
         "review_sha256": digest(expected_reviews),
@@ -509,9 +413,9 @@ def build(root, run_id, seed, out, source_commit="unknown", vendor=DEFAULT_VENDO
             "seed",
             "input_sha256",
             "review_sha256",
-            "raw_status",
+            "evidence_check",
         )
-        if any(old[k] != manifest[k] for k in keys):
+        if any(old.get(k) != manifest[k] for k in keys):
             raise ValueError(
                 "Existing pack differs; use a new output folder to preserve reviews"
             )

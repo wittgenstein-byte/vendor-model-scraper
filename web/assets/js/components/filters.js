@@ -1,4 +1,12 @@
 import { esc, formatComponent, label, toThaiYmd } from "../format.js";
+import { icon } from "../icons.js";
+
+export function renderModelSearch(value = "") {
+  return `<div class="model-search">
+    ${icon("search", { size: 16, className: "model-search-icon" })}
+    <input type="search" id="query" aria-label="ค้นหาโมเดล" placeholder="ค้นหาชื่อหรือรหัสโมเดล" value="${esc(value)}">
+  </div>`;
+}
 
 export function vendorStatus(mode) {
   if (mode === "reference_only") return "เอกสารอ้างอิงเท่านั้น";
@@ -33,11 +41,11 @@ export function renderFilterBar(extra = "", dates = false, { filters = {}, vendo
     ? ["from", "to"]
         .map(
           (k, i) =>
-            `<label>${i ? "ถึง" : "ตั้งแต่"} <input type="date" data-filter="${k}" value="${esc(filters[k] || "")}"></label>`,
+            `<label><span>${i ? "ถึง" : "ตั้งแต่"}</span><input type="date" data-filter="${k}" value="${esc(filters[k] || "")}"></label>`,
         )
         .join("")
     : "";
-  return `<div class="filters">${renderSelect("vendor", "ทุกผู้ให้บริการ", Object.keys(vendors), { filters, vendors })}${extra}${period}</div>`;
+  return `<div class="filters" role="search" aria-label="ตัวกรองข้อมูล">${renderSelect("vendor", "ทุกผู้ให้บริการ", Object.keys(vendors), { filters, vendors })}${extra}${period}</div>`;
 }
 
 export function matchesFilters(item, keys, dateField, filters = {}) {

@@ -14,3 +14,8 @@ sources:
   - {id: effort, url: 'https://platform.claude.com/docs/en/build-with-claude/effort.md', method: http_markdown, provides: [reasoning]}
   - {id: thinking, url: 'https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting.md', method: http_markdown, provides: [reasoning]}
   - {id: detail, url: 'https://platform.claude.com/docs/en/models/{slug}/overview.md', method: http_markdown, provides: [context_window, max_input_tokens, max_output_tokens, knowledge_cutoff]}
+catalog_page: https://platform.claude.com/docs/en/models/overview
+model_index: {source: deprecations}
+model_pages:
+  - url: https://platform.claude.com/docs/en/models/{slug}/overview
+suppressed_model_pages: []
