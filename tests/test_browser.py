@@ -393,12 +393,13 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 const openai = db.models.find(m => m.vendor === "openai");
                 const shutdown = (value) => ({status: "ok", precision: "day", value});
                 db.vendors.xai.last = null;
-                db.runs = db.runs.filter(run => run.vendor !== "xai");
+                db.runs = db.runs.filter(run => !["google", "openai", "xai"].includes(run.vendor));
                 const recent = "2026-12-31T17:15:00Z";
                 const firstDay = "2026-12-25T17:00:00Z";
                 const tooOld = "2026-12-25T16:59:00Z";
                 db.runs.push(
                     {vendor: "google", run_id: "together", status: "success", finished: recent},
+                    {vendor: "google", run_id: "first-import", status: "success", finished: firstDay},
                     {vendor: "openai", run_id: "together", status: "success", finished: firstDay},
                     {vendor: "openai", run_id: "too-old", status: "success", finished: tooOld},
                 );
@@ -408,7 +409,9 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                     added("google", "shared-id"),
                     added("google", "shared-id"),
                     added("openai", "shared-id"),
+                    added("openai", "successor"),
                     { ...added("openai", "successor"), run_id: "too-old" },
+                    { ...added("google", "successor"), run_id: "first-import" },
                 ];
                 db.models = [
                     {...google, model_id: "shared-id", display_name: "Google test model",

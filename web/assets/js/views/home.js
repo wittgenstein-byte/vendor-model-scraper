@@ -100,22 +100,49 @@ function renderReplacements(model, ctx) {
     .join("");
 }
 
+function newModelsInWindow(catalog, firstDay, lastDay) {
+  const runKey = ({ vendor, run_id }) => `${vendor}/${run_id}`;
+  const successfulRuns = catalog.runs
+    .filter((run) => run.status === "success" && (run.started || run.finished))
+    .sort((a, b) =>
+      Date.parse(a.started || a.finished) - Date.parse(b.started || b.finished),
+    );
+  const seenVendors = new Set();
+  const runs = new Map();
+  for (const [index, run] of successfulRuns.entries()) {
+    runs.set(runKey(run), {
+      index,
+      day: toThaiYmd(run.finished || run.started),
+      baseline: !seenVendors.has(run.vendor),
+    });
+    seenVendors.add(run.vendor);
+  }
+
+  const firstSeen = new Map();
+  for (const change of catalog.changes) {
+    if (change.change !== "new_model") continue;
+    const key = runKey(change);
+    const run = runs.get(key);
+    if (!run) continue;
+    const model = refKey(change);
+    const existing = firstSeen.get(model);
+    if (!existing || run.index < existing.index) {
+      firstSeen.set(model, run);
+    }
+  }
+
+  return new Set([...firstSeen]
+    .filter(([, run]) => !run.baseline && run.day >= firstDay && run.day <= lastDay)
+    .map(([model]) => model));
+}
+
 export function renderOverviewResults(state, ctx) {
   const { catalog, filters, pageIdx } = state;
   const q = (filters.q || "").trim().toLowerCase();
   const day = toThaiYmd(ctx.nowMs);
   const today = Date.parse(day);
-  const runKey = ({ vendor, run_id }) => `${vendor}/${run_id}`;
   const firstNewDay = toThaiYmd(ctx.nowMs - (NEW_MODEL_DAYS - 1) * DAY_MS);
-  const recentRuns = new Set(catalog.runs
-    .filter((run) => {
-      const finishedDay = toThaiYmd(run.finished || run.started);
-      return run.status === "success" && finishedDay >= firstNewDay && finishedDay <= day;
-    })
-    .map(runKey));
-  const newModels = new Set(catalog.changes
-    .filter((change) => change.change === "new_model" && recentRuns.has(runKey(change)))
-    .map(refKey));
+  const newModels = newModelsInWindow(catalog, firstNewDay, day);
   const entries = catalog.models
     .filter(
       (model) =>
