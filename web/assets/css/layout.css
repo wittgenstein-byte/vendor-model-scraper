@@ -6,7 +6,7 @@ aside,
   padding: var(--space-6) var(--space-4) var(--space-5);
   display: flex;
   flex-direction: column;
-  background: var(--surface-rail);
+  background: linear-gradient(160deg, var(--rail-top), var(--surface-rail) 65%);
   border-right: 1px solid var(--border-default);
   overflow-y: auto;
 }
@@ -82,11 +82,9 @@ nav a,
   font-size: var(--text-sm);
   font-weight: 500;
   border-radius: var(--radius-sm);
-  border-left: 2px solid transparent;
   transition:
     background-color var(--dur-fast) var(--ease-standard),
-    color var(--dur-fast) var(--ease-standard),
-    border-color var(--dur-fast) var(--ease-standard);
+    color var(--dur-fast) var(--ease-standard);
 }
 
 nav a:hover,
@@ -100,9 +98,8 @@ nav a.selected,
 nav a[aria-current="page"],
 .nav a.selected,
 .nav a[aria-current="page"] {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border-left-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--on-accent);
   font-weight: 600;
   text-decoration: none;
 }
@@ -167,10 +164,13 @@ header,
 }
 
 .workspace-header {
-  min-height: 60px;
-  padding-bottom: var(--space-4);
+  min-height: 84px;
+  padding: var(--space-4) clamp(12px, 2vw, 24px);
   margin-bottom: var(--space-5);
-  border-bottom: 1px solid var(--border-default);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: linear-gradient(115deg, var(--surface-sheet) 20%, var(--surface-banner));
+  box-shadow: var(--shadow-sheet);
   align-items: flex-end;
 }
 
@@ -243,17 +243,8 @@ header,
   .nav a {
     white-space: nowrap;
     padding: 7px 10px;
-    border-left: 0;
-    border-bottom: 2px solid transparent;
   }
 
-  nav a.selected,
-  nav a[aria-current="page"],
-  .nav a.selected,
-  .nav a[aria-current="page"] {
-    border-left-color: transparent;
-    border-bottom-color: var(--accent-fill);
-  }
 
   aside footer,
   .sidebar-footer,
@@ -302,4 +293,8 @@ header,
     min-width: 0;
     width: 100%;
   }
+}
+
+:root:not([data-custom-accent]) .brand img {
+  filter: grayscale(1);
 }

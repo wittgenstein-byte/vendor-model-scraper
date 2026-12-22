@@ -1,43 +1,43 @@
 :root {
   color-scheme: light;
 
-  /* Surfaces — Archival Paper */
-  --surface-canvas: #f4f2ec;
-  --surface-sheet: #fcfbf8;
-  --surface-rail: #eceae2;
-  --surface-subtle: #f2f0e8;
-  --surface-hover: #eae8df;
-  --surface-control: #fcfbf8;
-  --surface-control-hover: #eceae2;
-  --surface-popover: #fcfbf8;
-  --surface-tooltip: #162321;
-  --surface-skeleton-base: #e6e3da;
-  --surface-skeleton-shine: #f3f1ea;
+  /* Light surfaces */
+  --base-surface-canvas: #f5f5f5;
+  --base-surface-sheet: #ffffff;
+  --base-surface-rail: #eeeeee;
+  --base-surface-subtle: #f4f4f4;
+  --base-surface-hover: #eaeaea;
+  --base-surface-control: #ffffff;
+  --base-surface-control-hover: #ededed;
+  --base-surface-popover: #ffffff;
+  --base-surface-tooltip: #242424;
+  --base-surface-skeleton-base: #e4e4e4;
+  --base-surface-skeleton-shine: #f2f2f2;
 
   /* Ink */
-  --ink-primary: #172221;
-  --ink-strong: #0e1a18;
-  --ink-secondary: #3f504d;
-  --ink-muted: #5b6b68;
+  --ink-primary: #222222;
+  --ink-strong: #151515;
+  --ink-secondary: #3c3c3c;
+  --ink-muted: #4d4d4d;
   --ink-on-accent: #ffffff;
-  --ink-tooltip: #f7f6f2;
-  --ink-link: #0e5a4e;
-  --ink-raw: #5b736c;
+  --ink-tooltip: #f7f7f7;
+  --ink-link: #292929;
+  --ink-raw: #4d4d4d;
 
   /* Hairline Borders */
-  --border-subtle: #e4e0d5;
-  --border-default: #d5d0c3;
-  --border-strong: #b8b2a2;
-  --border-control: #c7c2b4;
-  --border-focus: #116356;
-  --border-ref: #8cb0a6;
+  --base-border-subtle: #e0e0e0;
+  --base-border-default: #d1d1d1;
+  --base-border-strong: #acacac;
+  --base-border-control: #bfbfbf;
+  --border-focus: #242424;
+  --border-ref: #828282;
 
-  /* Primary Accent — Mineral Pine Ink (#116356 preserved for theme.js & tests) */
-  --accent-fill: #116356;
-  --accent-hover: #0b4b41;
-  --accent-ink: #0f594d;
-  --accent-soft: #e3efea;
-  --accent-dot: #1e8a68;
+  /* Primary accent */
+  --accent-fill: #242424;
+  --accent-hover: #111111;
+  --accent-ink: #242424;
+  --accent-soft: #e7e7e7;
+  --accent-dot: #555555;
   --on-accent: #ffffff;
 
   /* Semantic Tones (WCAG AA/AAA) */
@@ -55,16 +55,16 @@
   --tone-down-bg: #e4f2ec;
 
   /* Charts */
-  --chart-axis: #c8c3b6;
-  --chart-grid: #e6e2d8;
-  --chart-line: #116356;
+  --base-chart-axis: #bfbfbf;
+  --base-chart-grid: #e4e4e4;
+  --chart-line: #424242;
   --chart-scheduled: #1d568c;
-  --chart-added: #116356;
+  --chart-added: #424242;
   --chart-increase: #a63d2f;
   --chart-decrease: #116e57;
   --chart-removed: #8c5300;
   --chart-restored: #1d568c;
-  --chart-text: #556663;
+  --chart-text: #4d4d4d;
 
   /* Typography — Offline-Verified Editorial & Technical Stack */
   --font-display: "Georgia", "Palatino Linotype", "Leelawadee UI", serif;
@@ -107,59 +107,63 @@
   --dur-shimmer: 1.4s;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
-  /* Layers & Overlays (NO card shadows — flat ledger) */
+  /* Layers & Overlays */
   --z-sticky-col: 1;
   --z-sticky-head: 2;
   --z-sticky-corner: 3;
   --z-popover: 10;
   --z-tooltip: 20;
   --z-skip: 30;
+  --canvas-glow: #e7e7e7;
+  --rail-top: #fafafa;
+  --surface-banner: #eeeeee;
+  --shadow-sheet: 0 1px 2px rgb(0 0 0 / 0.05), 0 7px 20px -15px rgb(0 0 0 / 0.32);
   --shadow-pin: 1px 0 0 var(--border-default);
-  --shadow-popover: 0 8px 24px -6px rgb(14 26 24 / 0.14);
-  --shadow-tooltip: 0 8px 22px -6px rgb(14 26 24 / 0.28);
+  --shadow-popover: 0 8px 24px -6px rgb(0 0 0 / 0.14);
+  --shadow-tooltip: 0 8px 22px -6px rgb(0 0 0 / 0.28);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Surfaces — Deep Slate-Charcoal */
-  --surface-canvas: #0c1111;
-  --surface-sheet: #121818;
-  --surface-rail: #161e1e;
-  --surface-subtle: #172020;
-  --surface-hover: #1c2726;
-  --surface-control: #141c1c;
-  --surface-control-hover: #1e2a29;
-  --surface-popover: #161f1f;
-  --surface-tooltip: #1d2c2a;
-  --surface-skeleton-base: #1b2424;
-  --surface-skeleton-shine: #253232;
+  /* Dark surfaces */
+  --base-surface-canvas: #0a0a0a;
+  --base-surface-sheet: #151515;
+  --base-surface-rail: #181818;
+  --base-surface-subtle: #1b1b1b;
+  --base-surface-hover: #232323;
+  --base-surface-control: #191919;
+  --base-surface-control-hover: #252525;
+  --base-surface-popover: #1a1a1a;
+  --base-surface-tooltip: #262626;
+  --base-surface-skeleton-base: #1f1f1f;
+  --base-surface-skeleton-shine: #2e2e2e;
 
   /* Ink */
-  --ink-primary: #e4ece9;
-  --ink-strong: #f3f8f6;
-  --ink-secondary: #b8c7c1;
-  --ink-muted: #96aba4;
-  --ink-on-accent: #ffffff;
-  --ink-tooltip: #f1f7f4;
-  --ink-link: #82d8bb;
-  --ink-raw: #9ab9ae;
+  --ink-primary: #ededed;
+  --ink-strong: #f7f7f7;
+  --ink-secondary: #d0d0d0;
+  --ink-muted: #c1c1c1;
+  --ink-on-accent: #151515;
+  --ink-tooltip: #f7f7f7;
+  --ink-link: #e5e5e5;
+  --ink-raw: #c1c1c1;
 
   /* Hairline Borders */
-  --border-subtle: #1f2928;
-  --border-default: #2b3836;
-  --border-strong: #3f504d;
-  --border-control: #364644;
-  --border-focus: #82d8bb;
-  --border-ref: #5a8577;
+  --base-border-subtle: #292929;
+  --base-border-default: #363636;
+  --base-border-strong: #4f4f4f;
+  --base-border-control: #444444;
+  --border-focus: #e5e5e5;
+  --border-ref: #858585;
 
-  /* Accent (#116356 preserved as default fill for theme.js & tests) */
-  --accent-fill: #116356;
-  --accent-hover: #167a6a;
-  --accent-ink: #82d8bb;
-  --accent-soft: #152a25;
-  --accent-dot: #5ac69b;
-  --on-accent: #ffffff;
+  /* Primary accent */
+  --accent-fill: #e5e5e5;
+  --accent-hover: #ffffff;
+  --accent-ink: #e5e5e5;
+  --accent-soft: #303030;
+  --accent-dot: #bcbcbc;
+  --on-accent: #151515;
 
   /* Semantic Tones (WCAG AA/AAA) */
   --tone-ok-ink: #6fd1ae;
@@ -176,36 +180,73 @@
   --tone-down-bg: #132820;
 
   /* Charts */
-  --chart-axis: #384846;
-  --chart-grid: #222e2d;
-  --chart-line: #7ad4b5;
+  --base-chart-axis: #474747;
+  --base-chart-grid: #303030;
+  --chart-line: #d3d3d3;
   --chart-scheduled: #89c2f7;
-  --chart-added: #7ad4b5;
+  --chart-added: #d3d3d3;
   --chart-increase: #f08a78;
   --chart-decrease: #6fd1ae;
   --chart-removed: #f0c36d;
   --chart-restored: #89c2f7;
-  --chart-text: #9eb3ac;
+  --chart-text: #c1c1c1;
 
   /* Overlays */
+  --canvas-glow: #1e1e1e;
+  --rail-top: #242424;
+  --surface-banner: #202020;
+  --shadow-sheet: 0 2px 3px rgb(0 0 0 / 0.26), 0 8px 20px -14px rgb(0 0 0 / 0.65);
   --shadow-pin: 1px 0 0 var(--border-default);
   --shadow-popover: 0 10px 28px -6px rgb(0 0 0 / 0.55);
   --shadow-tooltip: 0 10px 28px -6px rgb(0 0 0 / 0.65);
 }
 
+:root {
+  --surface-canvas: var(--base-surface-canvas);
+  --surface-sheet: var(--base-surface-sheet);
+  --surface-rail: var(--base-surface-rail);
+  --surface-subtle: var(--base-surface-subtle);
+  --surface-hover: var(--base-surface-hover);
+  --surface-control: var(--base-surface-control);
+  --surface-control-hover: var(--base-surface-control-hover);
+  --surface-popover: var(--base-surface-popover);
+  --surface-tooltip: var(--base-surface-tooltip);
+  --surface-skeleton-base: var(--base-surface-skeleton-base);
+  --surface-skeleton-shine: var(--base-surface-skeleton-shine);
+  --border-subtle: var(--base-border-subtle);
+  --border-default: var(--base-border-default);
+  --border-strong: var(--base-border-strong);
+  --border-control: var(--base-border-control);
+  --chart-axis: var(--base-chart-axis);
+  --chart-grid: var(--base-chart-grid);
+}
+
 :root[data-custom-accent] {
+  /* Color is strongest around the workspace and navigation. Data stays on neutral sheets. */
+  --canvas-glow: color-mix(in srgb, var(--user-accent) 23%, var(--base-surface-canvas));
+  --surface-sheet: color-mix(in srgb, var(--user-accent) 2%, var(--base-surface-sheet));
+  --surface-rail: color-mix(in srgb, var(--user-accent) 8%, var(--base-surface-rail));
+  --rail-top: color-mix(in srgb, var(--user-accent) 17%, var(--base-surface-rail));
+  --surface-banner: color-mix(in srgb, var(--user-accent) 16%, var(--base-surface-sheet));
+  --surface-subtle: color-mix(in srgb, var(--user-accent) 8%, var(--base-surface-subtle));
+  --surface-hover: color-mix(in srgb, var(--user-accent) 7%, var(--base-surface-hover));
+  --surface-control-hover: color-mix(in srgb, var(--user-accent) 8%, var(--base-surface-control-hover));
+  --border-default: color-mix(in srgb, var(--user-accent) 10%, var(--base-border-default));
   --accent-fill: var(--user-accent);
   --on-accent: var(--user-accent-ink);
   --ink-on-accent: var(--user-accent-ink);
-  --accent-ink: color-mix(in srgb, var(--user-accent) 42%, var(--ink-strong));
-  --accent-hover: color-mix(in srgb, var(--user-accent) 84%, var(--ink-strong));
-  --accent-soft: color-mix(in srgb, var(--user-accent) 13%, var(--surface-sheet));
+  --accent-ink: color-mix(in srgb, var(--user-accent) 25%, var(--ink-strong));
+  --accent-soft: color-mix(in srgb, var(--user-accent) 18%, var(--surface-sheet));
   --border-focus: var(--accent-ink);
+  --border-ref: color-mix(in srgb, var(--accent-ink) 55%, var(--surface-sheet));
   --ink-link: var(--accent-ink);
+  --accent-dot: var(--accent-ink);
+  --chart-line: var(--accent-ink);
+  --chart-added: var(--accent-ink);
 }
 
 :root[data-theme="dark"][data-custom-accent] {
-  --accent-ink: color-mix(in srgb, var(--user-accent) 48%, var(--ink-strong));
-  --accent-hover: color-mix(in srgb, var(--user-accent) 84%, #ffffff);
-  --accent-soft: color-mix(in srgb, var(--user-accent) 18%, var(--surface-sheet));
+  --canvas-glow: color-mix(in srgb, var(--user-accent) 15%, var(--base-surface-canvas));
+  --surface-banner: color-mix(in srgb, var(--user-accent) 12%, var(--base-surface-sheet));
+  --accent-ink: color-mix(in srgb, var(--user-accent) 30%, var(--ink-strong));
 }

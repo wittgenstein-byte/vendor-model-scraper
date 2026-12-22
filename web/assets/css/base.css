@@ -10,7 +10,9 @@ html {
 
 body {
   margin: 0;
-  background: var(--surface-canvas);
+  min-height: 100vh;
+  background: radial-gradient(ellipse 760px 460px at 92% 0%, var(--canvas-glow), transparent),
+    var(--surface-canvas);
   color: var(--ink-primary);
   font-family: var(--font-sans);
   font-size: var(--text-base);
