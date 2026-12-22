@@ -42,6 +42,7 @@ export function normalizeCatalog(raw) {
     runs: asArray(src.runs),
     sources: asArray(src.sources),
     events: asArray(src.events),
+    price_checks: asArray(src.price_checks),
     changes: asArray(src.changes),
     busy: Boolean(src.busy),
     demo: Boolean(src.demo),

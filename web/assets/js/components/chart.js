@@ -9,16 +9,15 @@ import {
   money,
   toThaiYmd,
 } from "../format.js";
-import { renderSelect } from "./filters.js";
 
-export function renderPriceChart(events, { filters = {}, vendors = {} } = {}) {
+export function renderPriceChart(events, { filters = {} } = {}) {
   if (!Array.isArray(events) || !events.length) return "";
   const groups = new Map();
   for (const e of [...events].reverse()) {
     if (!e || e.event === "scheduled") continue;
     const ts = Date.parse(e.detected_at);
     if (!Number.isFinite(ts)) continue;
-    const key = [
+    const name = [
       formatComponent(e.component),
       formatTier(e.service_tier),
       formatUnit(e.unit),
@@ -27,14 +26,28 @@ export function renderPriceChart(events, { filters = {}, vendors = {} } = {}) {
     ]
       .filter(Boolean)
       .join(" · ");
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ ...e, _ts: ts });
+    const key = e.price_key || name;
+    if (!groups.has(key)) groups.set(key, { name, values: [] });
+    groups.get(key).values.push({ ...e, _ts: ts });
   }
   if (!groups.size) return "";
 
-  const keys = [...groups.keys()].sort();
-  const values = groups.get(filters.series) || groups.get(keys[0]);
+  const entries = [...groups].sort(([, a], [, b]) => a.name.localeCompare(b.name));
+  const selected = groups.has(filters.series) ? filters.series : entries[0][0];
+  const seen = new Set();
+  const values = groups.get(selected).values.sort((a, b) =>
+    a._ts - b._ts || Number(a.event === "observed") - Number(b.event === "observed"),
+  ).filter((v) => {
+    const key = JSON.stringify([v._ts, v.new_amount_usd]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const options = entries.map(([key, { name }]) =>
+    `<option value="${esc(key)}"${key === selected ? " selected" : ""}>${esc(name)}</option>`,
+  ).join("");
   const numericAmounts = values
+    .filter((v) => v.new_amount_usd != null)
     .map((v) => Number(v.new_amount_usd))
     .filter((n) => Number.isFinite(n));
   const start = values[0]._ts;
@@ -60,7 +73,7 @@ export function renderPriceChart(events, { filters = {}, vendors = {} } = {}) {
 
   return (
     `<section class="panel pad"><div class="split"><h2>ประวัติราคา (USD)</h2>` +
-    renderSelect("series", "เลือกรายการราคา", keys, { filters, vendors }) +
+    `<select data-filter="series" aria-label="เลือกรายการราคา">${options}</select>` +
     `</div><svg class="plot" viewBox="0 0 800 185" role="img" aria-label="กราฟประวัติราคา">` +
     `<path class="plot-axis" d="M88 15V145H740"/>` +
     `<text x="8" y="39">$${esc(money(top))}</text>` +

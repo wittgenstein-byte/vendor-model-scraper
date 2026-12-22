@@ -128,6 +128,13 @@ def comparable_mode_limits(value):
     }
 
 
+def price_history_blocked(model):
+    return model["prices_status"] != "ok" or any(
+        message.startswith(("V-01 ", "V-02 ", "V-13 ", "V-12 "))
+        for message in model["validation"]["messages"]
+    )
+
+
 def save(db, run, vendor, models, previous, at):
     """Caller commits this entire vendor in one transaction."""
     day = at[:10]
@@ -323,10 +330,7 @@ def save(db, run, vendor, models, previous, at):
             )
 
     for mid, m in current.items():
-        if m["prices_status"] != "ok" or any(
-            x.startswith(("V-01 ", "V-02 ", "V-13 ", "V-12 "))
-            for x in m["validation"]["messages"]
-        ):
+        if price_history_blocked(m):
             blocked.add(mid)
             continue
         for p in sorted(m["prices"], key=lambda p: p.get("effective_from") or ""):

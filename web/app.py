@@ -1,6 +1,7 @@
 import json
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
@@ -9,8 +10,67 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from core.app import Busy, database, run
-from core.history import error_counts, latest
+from core.history import error_counts, latest, price_history_blocked
+from core.models import active, identity
 from core.sources import ROOT, read_raw, trusted, vendors
+
+BANGKOK = timezone(timedelta(hours=7))
+
+
+def daily_price_checks(db, vendor):
+    checks = {}
+
+    def record(model_id, price_key, at, price):
+        day = datetime.fromisoformat(at).astimezone(BANGKOK).date()
+        key = (model_id, price_key, day)
+        existing = checks.get(key)
+        if existing and existing["detected_at"] >= at:
+            return
+        checks[key] = dict(
+            vendor=vendor,
+            model_id=model_id,
+            price_key=price_key,
+            detected_at=at,
+            new_amount_usd=price["amount_usd"],
+            event="observed",
+            **{
+                field: price.get(field)
+                for field in ("component", "condition", "service_tier", "unit", "region")
+            },
+        )
+
+    # Live price history uses the run start as the observation timestamp.
+    # Replaying a fixture uses the fixture timestamp, not the replay date.
+    for row in db.execute(
+        """
+        SELECT s.model_id, r.started, s.model
+        FROM runs r JOIN snapshots s ON r.run_id=s.run_id AND r.vendor=s.vendor
+        WHERE r.vendor=? AND r.status='success' AND r.trigger IN ('daily', 'manual')
+        ORDER BY r.started
+        """,
+        (vendor,),
+    ):
+        model = json.loads(row["model"])
+        if price_history_blocked(model):
+            continue
+        at = row["started"]
+        selected = set()
+        for price in sorted(model["prices"], key=lambda p: p.get("effective_from") or ""):
+            if not active(price, at[:10]):
+                continue
+            key = identity(price)
+            if key not in selected:
+                selected.add(key)
+                record(row["model_id"], key, at, price)
+
+    # The latest observation can outlive its snapshot after retention cleanup.
+    for row in db.execute(
+        "SELECT model_id,price_key,last_seen,price FROM price_observations "
+        "WHERE vendor=? AND removed=0",
+        (vendor,),
+    ):
+        record(row["model_id"], row["price_key"], row["last_seen"], json.loads(row["price"]))
+    return checks.values()
 
 
 def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
@@ -115,6 +175,7 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
             "runs": [],
             "sources": [],
             "events": [],
+            "price_checks": [],
             "changes": [],
             "busy": pending.locked(),
             "demo": demo,
@@ -153,17 +214,21 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                         error_counts(record, source_errors.get(r["run_id"], 0))
                     )
                     payload["runs"].append(record)
-                for table, key in (
-                    ("model_changes", "changes"),
-                    ("price_events", "events"),
-                ):
-                    payload[key].extend(
-                        json.loads(r[0])
-                        for r in db.execute(
-                            f"SELECT info FROM {table} WHERE vendor=? ORDER BY rowid DESC",
-                            (slug,),
-                        )
+                payload["changes"].extend(
+                    json.loads(row[0])
+                    for row in db.execute(
+                        "SELECT info FROM model_changes WHERE vendor=? ORDER BY rowid DESC",
+                        (slug,),
                     )
+                )
+                payload["events"].extend(
+                    dict(json.loads(row["info"]), price_key=row["price_key"])
+                    for row in db.execute(
+                        "SELECT info,price_key FROM price_events WHERE vendor=? ORDER BY rowid DESC",
+                        (slug,),
+                    )
+                )
+                payload["price_checks"].extend(daily_price_checks(db, slug))
         payload["runs"].sort(key=lambda r: r["started"], reverse=True)
         # The catalog already consists entirely of JSON values from SQLite and YAML.
         return JSONResponse(payload)

@@ -291,7 +291,10 @@ export function renderDetailView(state, ctx) {
   const modelEvents = () => db.events.filter((e) => refKey(e) === state.params);
   const chartHtml = renderIsolated(
     "ประวัติราคา (USD)",
-    () => renderPriceChart(modelEvents(), { filters: state.filters, vendors: db.vendors }),
+    () => renderPriceChart([
+      ...modelEvents(),
+      ...db.price_checks.filter((price) => refKey(price) === state.params),
+    ], { filters: state.filters }),
     { onError: ctx.onError },
   );
   const eventsHtml = renderIsolated(
