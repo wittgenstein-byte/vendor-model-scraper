@@ -12,7 +12,12 @@
 <body>
 <a class="skip-link" href="#main-content">ข้ามไปยังเนื้อหาหลัก</a>
 <aside id="sidebar" class="sidebar" aria-label="แถบนำทางหลัก">
+<div class="sidebar-heading">
 <a href="#home" class="brand"><img src="/assets/favicon.svg" width="32" height="32" alt=""><span class="brand-wordmark"><span class="brand-name">VMS</span><span class="brand-sub">Model Ledger</span></span></a>
+<button type="button" id="nav-toggle" aria-controls="nav" aria-expanded="true" aria-label="ซ่อนเมนู" data-tip="ซ่อนเมนู">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path d="m7 8-4 4 4 4"/></svg>
+</button>
+</div>
 <div class="section">พื้นที่ทำงาน</div>
 <nav id="nav" class="nav" aria-label="หน้าหลัก">
 <a href="#home" class="selected" aria-current="page"><svg class="icon" width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg><span>ภาพรวม</span></a>
@@ -24,10 +29,7 @@
 <footer class="sidebar-footer"><div><span class="status-dot" aria-hidden="true"></span> {% if demo %}ข้อมูลทดสอบ Phase 0{% else %}ทำงานบนเครื่องนี้{% endif %}</div><small>{% if demo %}ไม่มีการดึงข้อมูลจากเว็บ{% else %}รอบอัตโนมัติ {{ clock }} น. (ไทย){% endif %}</small></footer>
 </aside>
 <main id="main-content" class="workspace">
-<header class="workspace-header"><div class="workspace-heading">
-<button type="button" id="nav-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="ซ่อนเมนู" title="ซ่อนเมนู">
-<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h10M10 12h10M10 18h10"/><path class="nav-chevron" d="m7 8-4 4 4 4"/></svg>
-</button><div><div id="detail-back" hidden></div><h1 id="title">ภาพรวม</h1></div></div>
+<header class="workspace-header"><div><div id="detail-back" hidden></div><h1 id="title">ภาพรวม</h1></div>
 <div class="actions"><span id="freshness"></span>
 <details id="theme" class="theme-switcher" data-mode="system">
 <summary aria-label="ธีม" title="ธีมตามระบบ">

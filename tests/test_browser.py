@@ -94,6 +94,16 @@ def test_local_ui(tmp_path):
             canvas = page.locator("body")
             header = page.locator(".workspace-header")
             rail = page.locator(".sidebar")
+            toggle = rail.locator("#nav-toggle")
+            for width in (390, 1400):
+                page.set_viewport_size({"width": width, "height": 900})
+                toggle.click()
+                assert page.locator("#nav").is_hidden()
+                assert toggle.is_visible() and toggle.get_attribute("aria-expanded") == "false"
+                toggle.press("Enter")
+                assert page.locator("#nav").is_visible()
+                assert toggle.get_attribute("aria-expanded") == "true"
+            switch_theme.click()
             sheet = page.locator(".overview-list")
             background = "(el) => getComputedStyle(el).background"
             ink = "(el) => getComputedStyle(el).color"

@@ -28,11 +28,12 @@ const $ = (id) => document.getElementById(id);
 
 $("nav-toggle").addEventListener("click", event => {
   const sidebar = $("sidebar");
-  sidebar.hidden = !sidebar.hidden;
-  event.currentTarget.setAttribute("aria-expanded", String(!sidebar.hidden));
-  const label = sidebar.hidden ? "แสดงเมนู" : "ซ่อนเมนู";
+  const collapsed = sidebar.classList.toggle("collapsed");
+  event.currentTarget.setAttribute("aria-expanded", String(!collapsed));
+  const label = collapsed ? "แสดงเมนู" : "ซ่อนเมนู";
   event.currentTarget.setAttribute("aria-label", label);
-  event.currentTarget.title = label;
+  event.currentTarget.dataset.tip = label;
+  $("tooltip").hidden = true;
 });
 
 const store = createStore();
