@@ -32,26 +32,57 @@ $phaseDir = Join-Path $repoRoot "phase0-output/$runId"
 New-Item -Path $phaseDir -ItemType Directory -Force | Out-Null
 Write-Output "Output: $phaseDir"
 $robots = @{}
+$paused = @('www.alibabacloud.com','docs.byteplus.com')
+$handler = [System.Net.Http.HttpClientHandler]::new()
+$handler.AllowAutoRedirect = $false
+$handler.UseCookies = $false
+$handler.AutomaticDecompression = [System.Net.DecompressionMethods]::All
+$client = [System.Net.Http.HttpClient]::new($handler)
+$client.Timeout = [TimeSpan]::FromSeconds(18)
+$client.DefaultRequestHeaders.UserAgent.ParseAdd('VendorModelScraper')
+function Get-ProbeResponse([uri]$url, [switch]$Robots) {
+  try {
+    $response = $client.GetAsync($url).GetAwaiter().GetResult()
+    try {
+      $body = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+      $target = if ($response.Headers.Location) { [uri]::new($url, $response.Headers.Location) }
+      $rules = if ($Robots) { [Text.Encoding]::UTF8.GetString($body) }
+      [pscustomobject]@{
+        status = [int]$response.StatusCode
+        type = [string]$response.Content.Headers.ContentType
+        bytes = $body.Length
+        sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($body)).ToLowerInvariant()
+        target = $target
+        rules = $rules
+        error = $null
+      }
+    } finally {
+      $response.Dispose()
+    }
+  } catch {
+    [pscustomobject]@{status=$null; type=$null; bytes=0; sha256=$null; target=$null; rules=$null; error=$_.Exception.GetType().Name}
+  }
+}
+try {
 $robotsResults = foreach ($domain in $officialHosts) {
-  $file = Join-Path $phaseDir "$domain.robots"
+  if ($domain -in $paused -or ($OnlyHost -and $domain -ne $OnlyHost)) { continue }
   Start-Sleep -Milliseconds 1050
   $utc = [datetime]::UtcNow.ToString('o')
-  $meta = curl.exe --disable --silent --show-error --max-time 18 --user-agent VendorModelScraper --compressed --output $file --write-out '%{http_code}|%{content_type}|%{redirect_url}|%{size_download}' "https://$domain/robots.txt"
-  $exit = $LASTEXITCODE
-  if ($exit -eq 0) { $robots[$domain] = "$meta".Split('|') }
-  [pscustomobject]@{domain=$domain; meta=$meta; utc=$utc; exit=$exit}
+  $probe = Get-ProbeResponse "https://$domain/robots.txt" -Robots
+  if (!$probe.error) { $robots[$domain] = $probe }
+  [pscustomobject]@{domain=$domain; status=$probe.status; type=$probe.type; sha256=$probe.sha256; utc=$utc; error=$probe.error}
 }
 ConvertTo-Json -InputObject @($robotsResults) | Set-Content -Encoding utf8 -LiteralPath (Join-Path $phaseDir 'robots.json')
 function Test-DocPath([uri]$url) {
   if (!$robots.ContainsKey($url.Host) -or $url.Scheme -ne 'https' -or !$url.IsDefaultPort) { return $false }
   $response = $robots[$url.Host]
-  if ($response[0] -in @('200','404','410') -and $response[1] -like 'text/html*') { return $true }
-  if ($response[0] -ne '200' -or $response[1] -notlike 'text/plain*') { return $false }
+  if ($response.status -in @(404,410) -or ($response.status -eq 200 -and $response.type -like 'text/html*')) { return $true }
+  if ($response.status -ne 200 -or $response.type -notlike 'text/plain*') { return $false }
   $group = [System.Collections.Generic.List[string]]::new()
   $rulesStarted = $false
   $bestLength = -1
   $allowed = $true
-  foreach ($line in Get-Content -Encoding utf8 -LiteralPath (Join-Path $phaseDir ($url.Host + '.robots'))) {
+  foreach ($line in ($response.rules -split '\r?\n')) {
     $directive = ($line -split '#',2)[0].Trim()
     if ($directive -match '^User-agent:\s*(.+)$') {
       if ($rulesStarted) { $group.Clear(); $rulesStarted = $false }
@@ -74,7 +105,6 @@ function Test-DocPath([uri]$url) {
   }
   return $allowed
 }
-$paused = @('www.alibabacloud.com','docs.byteplus.com')
 $logName = if ($OnlyHost) { "sources-$OnlyHost.jsonl" } else { 'sources.jsonl' }
 $logPath = Join-Path $phaseDir $logName
 $sourceNumber = 0
@@ -87,18 +117,15 @@ foreach ($source in $urls) {
   for ($hop = 0; $hop -lt 6; $hop++) {
     if ($current.Host -in $paused) { $stop = 'terms'; break }
     if (!(Test-DocPath $current)) { $stop = 'robots-or-allowlist'; break }
-    $file = Join-Path $phaseDir ("source-{0:d2}-{1}.body" -f $sourceNumber,$hop)
     Start-Sleep -Milliseconds 1050
     $utc = [datetime]::UtcNow.ToString('o')
-    $meta = curl.exe --disable --silent --show-error --max-time 18 --user-agent VendorModelScraper --compressed --output $file --write-out '%{http_code}|%{content_type}|%{redirect_url}|%{size_download}' $current.AbsoluteUri
-    $exit = $LASTEXITCODE
-    $detail = "$meta".Split('|')
-    $hash = if (Test-Path -LiteralPath $file) { (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() } else { '' }
-    $hops.Add([pscustomobject]@{url=$current.AbsoluteUri; utc=$utc; status=$detail[0]; type=$detail[1]; redirect=$detail[2]; bytes=$detail[3]; sha256=$hash; file=[IO.Path]::GetFileName($file); exit=$exit})
-    if ($exit -ne 0) { $stop = 'transport'; break }
-    if ($detail[0] -in @('403','429')) { $stop = 'blocked-or-rate-limited'; break }
-    if ($detail[0] -notlike '3*' -or !$detail[2]) { break }
-    $target = [uri]$detail[2]
+    $probe = Get-ProbeResponse $current
+    $target = $probe.target
+    $redirectHost = if ($target) { $target.Host }
+    $hops.Add([pscustomobject]@{url=$current.GetLeftPart([UriPartial]::Path); utc=$utc; status=$probe.status; type=$probe.type; redirect_host=$redirectHost; bytes=$probe.bytes; sha256=$probe.sha256; error=$probe.error})
+    if ($probe.error) { $stop = 'transport'; break }
+    if ($probe.status -in @(403,429)) { $stop = 'blocked-or-rate-limited'; break }
+    if ($probe.status -lt 300 -or $probe.status -ge 400 -or !$target) { break }
     $sourceHosts = if ($current.Host -in @('aistudio.google.com','ai.google.dev','deepmind.google')) { @('aistudio.google.com','ai.google.dev','deepmind.google') } else { @($current.Host) }
     if ($target.Host -notin $sourceHosts) { $stop = 'cross-vendor-redirect'; break }
     $current = $target
@@ -108,5 +135,8 @@ foreach ($source in $urls) {
   $result | ConvertTo-Json -Depth 5 -Compress | Add-Content -Encoding utf8 -LiteralPath $logPath
   $statuses = ($hops | ForEach-Object { $_.status }) -join '->'
   Write-Output "$sourceNumber $statuses $stop $source"
+}
+} finally {
+  $client.Dispose()
 }
 

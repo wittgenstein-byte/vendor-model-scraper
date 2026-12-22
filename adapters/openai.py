@@ -456,17 +456,6 @@ def _openai_detail_sources(mid, sources):
     return found
 
 
-def needed_raw_shas(models, sources):
-    shas = set()
-    for mid, model in models.items():
-        cat, _ = _openai_catalog_link(mid, model)
-        if cat:
-            continue
-        for _, _, sha in _openai_detail_sources(mid, sources):
-            shas.add(sha)
-    return shas
-
-
 def resolve_model_pages(models, sources, raw_docs):
     result = {}
     for mid, model in models.items():

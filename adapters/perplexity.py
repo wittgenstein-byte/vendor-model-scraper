@@ -698,10 +698,6 @@ _OWN_MODEL_LINK = re.compile(
 )
 
 
-def needed_raw_shas(models, sources):
-    return set()
-
-
 def resolve_model_pages(models, sources, raw_docs):
     result = {}
     for mid, model in models.items():

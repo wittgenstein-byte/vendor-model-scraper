@@ -1178,16 +1178,6 @@ def _xai_declares_id(text, mid):
     return False
 
 
-def needed_raw_shas(models, sources):
-    shas = set()
-    for mid, model in models.items():
-        if _xai_catalog_link(mid, model):
-            continue
-        for _, _, sha in _xai_detail_sources(mid, sources):
-            shas.add(sha)
-    return shas
-
-
 # The official HTML pages below list these exact model IDs even though the
 # Markdown catalog currently renders the corresponding rows as plain text.
 _VERIFIED_HTML_IDS = frozenset({

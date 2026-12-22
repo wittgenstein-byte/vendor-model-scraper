@@ -212,7 +212,6 @@ export function renderDetailView(state, ctx) {
         reason: s.reason,
         proof: s.evidence || {
           source_url: s.url,
-          raw_sha256: s.sha,
           fetched_at: s.fetched_at,
           locator: s.locator,
         },

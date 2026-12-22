@@ -163,11 +163,8 @@ def test_local_ui(tmp_path):
                     assert "32,768" in page.locator("body").inner_text()
                     page.locator(".ref").first.focus()
                     assert page.locator("#tooltip").is_visible()
-                    link = page.locator("a.raw").first.get_attribute("href")
-                    response = page.request.get(base + link)
-                    assert response.ok and response.headers["content-type"].startswith(
-                        "text/plain"
-                    )
+                    assert page.locator("a.ref").first.get_attribute("href").startswith("https://")
+                    assert page.locator('a[href^="/raw/"]').count() == 0
                     assert page.request.post(base + "/run").status == 403
             page.goto(base + "/#models")
             page.wait_for_selector("#query")
@@ -555,7 +552,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert '{"billing_tier"' not in ds_detail
             assert '{"medium"' not in ds_detail
             assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
-            assert page.locator(".basis-stack a.raw[target='_blank']").count() >= 1
+            assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
             with page.expect_download() as dl:
                 page.locator('[data-action="csv"]').nth(1).click()
             prices_raw = dl.value.path().read_bytes()
@@ -585,7 +582,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert "web_search" in xai_detail and "code_execution" in xai_detail
             assert "อ้างอิงฐานราคา" in xai_detail
             assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
-            assert page.locator(".basis-stack a.raw[target='_blank']").count() >= 1
+            assert page.locator(".basis-stack a.ref[target='_blank']").count() >= 1
             assert "[object Object]" not in xai_detail
             assert '{"billing_tier"' not in xai_detail
             series_options = page.locator('select[data-filter="series"] option').all_inner_texts()
@@ -1143,15 +1140,16 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             omni_row = page.locator("tbody tr").filter(has_text="gemini-omni-1.2-flash").first
             assert omni_row.locator("a.detail").is_visible()
             assert omni_row.locator("td.pin a.model-action").evaluate_all(
-                "(buttons) => buttons.length === 4 && new Set(buttons.map(b => b.offsetTop)).size === 1"
+                "(buttons) => buttons.length === 3 && new Set(buttons.map(b => b.offsetTop)).size === 1"
             )
-            # Clicking raw icon inside link must NOT navigate to D-03
+            proof_link = omni_row.locator("a.ref-action").first
+            expected_proof = proof_link.get_attribute("href")
             with context.expect_page() as pop_info:
-                omni_row.locator("a.raw svg").first.click()
-            pop_raw = pop_info.value
-            pop_raw.wait_for_load_state("domcontentloaded")
-            assert "/raw/" in pop_raw.url
-            pop_raw.close()
+                proof_link.click()
+            pop_proof = pop_info.value
+            pop_proof.wait_for_load_state("domcontentloaded")
+            assert pop_proof.url == expected_proof
+            pop_proof.close()
             assert page.url.endswith("#models")
             # Clicking model-page link opens exact official URL in new tab, keeps #models
             with context.expect_page() as pop_info:
@@ -1169,7 +1167,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             assert page.locator('.model-meta-ribbon a.model-page[href="https://aistudio.google.com/docs/models/gemini-omni-flash"]').count() == 1
             for area in ("#title", ".model-meta-ribbon"):
                 assert page.locator(f"{area} a.ref-action").count() == 1
-                assert page.locator(f"{area} a.raw").count() == 1
+                assert page.locator(f"{area} a.raw").count() == 0
             page.locator('#detail-back a[href="#models"]').click()
             page.wait_for_selector("table.data-table", timeout=5000)
             assert page.locator('select[data-filter="vendor"]').input_value() == "google"
@@ -1199,7 +1197,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
                 "https://api-docs.deepseek.com/quick_start/pricing#:~:text=deepseek-v4-pro"
             )
             assert page.locator("#title a.ref-action").count() == 1
-            assert page.locator("#title a.raw").count() == 1
+            assert page.locator("#title a.raw").count() == 0
 
             # 4. D-03 on a model without page (Perplexity): shows secondary catalog link
             page.goto(f"{base}/#detail/perplexity%2Fopenai%2Fgpt-5.5")

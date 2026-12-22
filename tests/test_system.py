@@ -7,6 +7,7 @@ from threading import Event
 import httpx
 import pytest
 import yaml
+from source_bodies import capture_body, source_text
 
 import adapters
 import web.app
@@ -19,12 +20,12 @@ from core.sources import (
     Fetcher,
     Replay,
     Unavailable,
-    archive,
-    read_raw,
     robots_allow,
     vendors,
 )
 from web.app import create_app
+
+capture_documents = True
 
 
 def test_scope():
@@ -98,11 +99,11 @@ def test_fetcher_policy(case, tmp_path):
 def test_provenance(tmp_path):
     cfg = vendors()["google"]
     body = b"Example " + b"AIza" + b"y" * 35
-    sha, text, redacted = archive(tmp_path, body)
+    sha, text, redacted = capture_body(body)
     assert (
         redacted
         and "REDACTED" in text
-        and not SECRET.search(read_raw(tmp_path, sha).encode())
+        and not SECRET.search(source_text(sha).encode())
     )
     url = cfg["sources"][0]["url"]
     good = {
@@ -137,8 +138,7 @@ def test_provenance(tmp_path):
             cfg,
             [item],
             {},
-            tmp_path,
-            {(sha, url, "2026-12-18", "http_markdown")},
+            {(sha, url, "2026-12-18", "http_markdown"): source_text(sha)},
             "2026-12-18",
         )[0]
         assert m["context_window"] == {"status": "parse_failed"}
@@ -207,8 +207,8 @@ def test_price_history(tmp_path):
         assert events[2]["last_seen_old_at"].startswith("2026-12-12")
         assert events[1]["old_evidence"] and events[1]["new_evidence"]
         sha = events[1]["old_evidence"]["raw_sha256"]
-        cleanup(db, tmp_path, "2029-01-01T00:00:00+00:00")
-        assert read_raw(tmp_path, sha)
+        cleanup(db, "2029-01-01T00:00:00+00:00")
+        assert source_text(sha)
         assert (
             db.execute(
                 "SELECT COUNT(*) FROM price_events WHERE event='scheduled'"
@@ -337,7 +337,7 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
     fixture.mkdir(parents=True)
     body = b"aurora-one | Aurora One\nDate withheld in public reference.\n1 | 2\n"
     (fixture / "reference.txt").write_bytes(body)
-    sha, _, _ = archive(tmp_path, body)
+    sha, _, _ = capture_body(body)
     (fixture / "manifest.json").write_text(
         json.dumps(
             [

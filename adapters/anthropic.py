@@ -439,14 +439,6 @@ def _anthropic_declares_id(text, mid):
     return False
 
 
-def needed_raw_shas(models, sources):
-    shas = set()
-    for mid, model in models.items():
-        for _, _, sha in _anthropic_detail_sources(mid, model, sources):
-            shas.add(sha)
-    return shas
-
-
 def resolve_model_pages(models, sources, raw_docs):
     result = {}
     for mid, model in models.items():

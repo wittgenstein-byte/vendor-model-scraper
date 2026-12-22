@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from source_bodies import source_text
 from synthetic_vendor_rules import TIME
 from synthetic_vendor_rules.byteplus import parse
 
@@ -13,7 +14,10 @@ import core.collect
 from core.app import database, run
 from core.history import latest
 from core.models import identity, prompt_token_bounds
-from core.sources import Document, Fetcher, read_raw, vendors
+from core.sources import Document, Fetcher, vendors
+
+capture_documents = True
+
 
 HOST = "byteplus-round08.invalid"
 MID = "test-seed-text-260101"
@@ -289,7 +293,7 @@ def test_byteplus_mock_pipeline_and_failed_runs_keep_price_history(
                 )
             )
         fetched = model["provenance"]["context_window"]
-        assert fetched["excerpt"] in read_raw(tmp_path, fetched["raw_sha256"])
+        assert fetched["excerpt"] in source_text(fetched["raw_sha256"])
         records = [
             json.loads(row[0])
             for row in db.execute("SELECT info FROM price_events ORDER BY rowid")

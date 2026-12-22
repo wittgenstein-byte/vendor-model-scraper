@@ -102,7 +102,6 @@ export function renderRunsView(state, ctx) {
           {
             url: {
               source_url: r.url,
-              raw_sha256: r.sha,
               fetched_at: r.fetched_at,
             },
           },

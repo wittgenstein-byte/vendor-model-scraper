@@ -13,13 +13,16 @@ import httpx
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
+from source_bodies import source_text
 
 import core.app
 import core.sources
 from core.app import database, run
 from core.history import cleanup
-from core.sources import ROOT, Fetcher, read_raw, vendors
+from core.sources import ROOT, Fetcher, vendors
 from web.app import create_app
+
+capture_documents = True
 
 MID = "gemini-3-flash-preview"
 DETAIL = f"https://aistudio.google.com/docs/models/{MID}.md"
@@ -252,9 +255,10 @@ def test_cutoff_recovery_dashboard(tmp_path, offline_google):
                     assert (
                         row.get_by_role("link", name="2025-03", exact=True).count() == 1
                     )
-                    raw = test_client.get("/raw/" + proof["raw_sha256"])
-                    assert proof["excerpt"] in raw.text
-                    assert raw.headers["content-type"].startswith("text/plain")
+                    assert test_client.get("/raw/" + proof["raw_sha256"]).status_code == 404
+                    assert row.get_by_role("link", name="2025-03", exact=True).get_attribute(
+                        "href"
+                    ).startswith(proof["source_url"])
                 else:
                     assert "HTTP 301" in model["cutoff_reason"]
                     assert TARGET not in json.dumps(payload)
@@ -304,7 +308,7 @@ def test_cutoff_recovery_dashboard(tmp_path, offline_google):
                         has_text="Knowledge cutoff"
                     )
                     change.wait_for()
-                    links = change.locator(f'a.raw[href="/raw/{proof["raw_sha256"]}"]')
+                    links = change.locator(f'a.ref[href^="{proof["source_url"]}"]')
                     assert links.count() == (1 if i == 4 else 2)
                     change.get_by_role("link", name="2025-03", exact=True).first.focus()
                     assert "Knowledge cutoff" in page.locator("#tooltip").inner_text()
@@ -345,8 +349,8 @@ def test_cutoff_recovery_dashboard(tmp_path, offline_google):
         == old_proof["raw_sha256"]
     )
     with database(tmp_path) as db:
-        cleanup(db, tmp_path, "2029-01-01T00:00:00+00:00")
-    assert old_proof["excerpt"] in read_raw(tmp_path, old_proof["raw_sha256"])
+        cleanup(db, "2029-01-01T00:00:00+00:00")
+    assert old_proof["excerpt"] in source_text(old_proof["raw_sha256"])
     (folder / "recovery.json").write_text(
         json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8"
     )

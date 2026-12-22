@@ -2,11 +2,12 @@ import json
 from dataclasses import replace
 
 from fastapi.testclient import TestClient
+from source_bodies import capture_body
 
 from adapters.openai import parse
 from core.app import database, run
 from core.history import latest
-from core.sources import ROOT, Document, Replay, archive, vendors
+from core.sources import ROOT, Document, Replay, vendors
 from scripts.acceptance import build, csv_read
 from web.app import create_app
 
@@ -122,7 +123,7 @@ def test_daybreak_price_gap_never_removes_prices(tmp_path):
                 "| Model | Input | Output |\n| --- | --- | --- |\n"
                 f"| {mid} | $2.00 | $8.00 |\n"
             )
-            sha, text, _ = archive(self.root, (doc.text + extra).encode())
+            sha, text, _ = capture_body((doc.text + extra).encode())
             return replace(doc, sha=sha, text=text)
 
     def factory(config, root, record):

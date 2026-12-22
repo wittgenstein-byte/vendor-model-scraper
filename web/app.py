@@ -1,21 +1,49 @@
 import json
+import logging
+import sqlite3
 import threading
+from asyncio import to_thread
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import datetime, timedelta, timezone
+from tempfile import TemporaryFile
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from core.app import Busy, database, run
+from core.app import Busy, database, exclusive, recover_interrupted, run
 from core.history import latest
 from core.links import model_index, resolve_vendor_links, validate_catalog_page
 from core.models import active, identity
-from core.sources import ROOT, read_raw, trusted, vendors
+from core.settings import snapshot_days, validate_clock
+from core.sources import ROOT, trusted, vendors
+
+LOGGER = logging.getLogger(__name__)
+
+
+def sanitize_source_urls(value, config):
+    """Remove unsafe URLs from response copies, including legacy evidence."""
+    if isinstance(value, dict):
+        for key in ("source_url", "url"):
+            if key in value and not trusted(value[key], config):
+                value[key] = ""
+        for item in value.values():
+            sanitize_source_urls(item, config)
+    elif isinstance(value, list):
+        for item in value:
+            sanitize_source_urls(item, config)
+
+
+def check_schema(db):
+    if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+        raise sqlite3.DatabaseError("Unsupported catalog schema")
+    for table in ("runs", "snapshots", "source_fetches", "price_events",
+                  "model_changes", "price_observations", "auto_runs"):
+        db.execute(f"SELECT * FROM {table} LIMIT 0")
 
 PRICE_SNAPSHOTS = """
     SELECT s.model, s.vendor, s.model_id, r.run_id, r.started, CASE WHEN r.trigger='fixture' THEN (
@@ -47,6 +75,8 @@ def observed_prices(row):
 
 
 def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
+    validate_clock(clock)
+    snapshot_days()
     configs = vendors() if configs is None else configs
     # The directory is display-only. Only configs can be passed to run().
     directory = {
@@ -61,36 +91,61 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
     templates = Jinja2Templates(directory=ROOT / "web")
     stop = threading.Event()
     pending = threading.Lock()
+    lifecycle = threading.Lock()
+    worker_thread = None
 
     def launch(slug=None, automatic=False):
-        if not pending.acquire(blocking=False):
-            return False
-
         def worker():
             try:
                 run(root, slug, automatic, clock, fixture=demo, configs=configs)
             except Busy:
                 pass
+            except Exception as exc:  # noqa: BLE001 - isolate background run failures
+                LOGGER.error("Run failed (%s)", type(exc).__name__)
             finally:
                 pending.release()
 
-        threading.Thread(target=worker, daemon=True).start()
-        return True
+        nonlocal worker_thread
+        with lifecycle:
+            if stop.is_set() or not pending.acquire(blocking=False):
+                return False
+            worker_thread = threading.Thread(target=worker, daemon=True)
+            try:
+                worker_thread.start()
+            except RuntimeError:
+                pending.release()
+                raise
+            return True
 
     def scheduled():
         while not stop.is_set():
-            try:
-                run(root, automatic=True, clock=clock, configs=configs)
-            except Busy:
-                pass
+            launch(automatic=True)
             stop.wait(60)
 
     @asynccontextmanager
     async def lifespan(app):
+        root.mkdir(parents=True, exist_ok=True)
+        with TemporaryFile(dir=root), database(root) as db:
+            check_schema(db)
+            try:
+                with exclusive(root):
+                    recover_interrupted(db)
+            except Busy:
+                pass
+        stop.clear()
+        scheduler = None
         if schedule and not demo:
-            threading.Thread(target=scheduled, daemon=True).start()
-        yield
-        stop.set()
+            scheduler = threading.Thread(target=scheduled, daemon=True)
+            scheduler.start()
+        try:
+            yield
+        finally:
+            with lifecycle:
+                stop.set()
+            if scheduler:
+                await to_thread(scheduler.join)
+            if worker_thread:
+                await to_thread(worker_thread.join)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_middleware(
@@ -127,17 +182,15 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
             raise HTTPException(409)
         return {"started": True}
 
-    @app.get("/raw/{sha}", response_class=PlainTextResponse)
-    def raw(sha: str):
-        with database(root) as db:
-            if not db.execute(
-                "SELECT 1 FROM source_fetches WHERE sha=?", (sha,)
-            ).fetchone():
-                raise HTTPException(404)
+    @app.get("/healthz")
+    def health():
         try:
-            return read_raw(root, sha)
-        except (OSError, ValueError, EOFError):
-            raise HTTPException(404, "ต้นฉบับหมดอายุหรือไม่ผ่านการตรวจสอบ")
+            uri = (root / "catalog.sqlite").resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
+                check_schema(db)
+        except (OSError, sqlite3.Error):
+            return JSONResponse({"status": "unavailable"}, status_code=503)
+        return {"status": "ok"}
 
     @app.get("/price-history")
     def price_history(vendor: str, model_id: str, by_round: bool = False):
@@ -172,7 +225,9 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                             "amount_usd": price["amount_usd"],
                             "evidence": price.get("evidence"),
                         }
-        return {"series": list(series.values())}
+        payload = {"series": list(series.values())}
+        sanitize_source_urls(payload, configs[vendor])
+        return payload
 
     @app.get("/price-candidates")
     def price_candidates(ref: Annotated[list[str], Query()]):
@@ -238,7 +293,9 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                     if last and r["run_id"] == last["run_id"]:
                         fetches_by_run.setdefault(r["run_id"], []).append(source_entry)
                 run_sources = fetches_by_run.get(last["run_id"], []) if last else []
-                links = resolve_vendor_links(root, cfg, models, run_sources) if last else {}
+                links = resolve_vendor_links(cfg, models, run_sources) if last else {}
+                for model in models.values():
+                    sanitize_source_urls(model, cfg)
                 payload["vendors"][slug] = {
                     "name": cfg["display_name"],
                     "domains": cfg["official_domains"],
@@ -262,13 +319,13 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                     ("model_changes", "changes"),
                     ("price_events", "events"),
                 ):
-                    payload[key].extend(
-                        json.loads(r[0])
-                        for r in db.execute(
-                            f"SELECT info FROM {table} WHERE vendor=? ORDER BY rowid DESC",
-                            (slug,),
-                        )
-                    )
+                    for r in db.execute(
+                        f"SELECT info FROM {table} WHERE vendor=? ORDER BY rowid DESC",
+                        (slug,),
+                    ):
+                        item = json.loads(r[0])
+                        sanitize_source_urls(item, cfg)
+                        payload[key].append(item)
         payload["runs"].sort(key=lambda r: r["started"], reverse=True)
         return payload
 

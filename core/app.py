@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from .collect import collect
 from .history import broken, cleanup, latest, save
+from .settings import snapshot_days, validate_clock
 from .sources import ROOT, Fetcher, Replay, now, vendors
 
 THAI = ZoneInfo("Asia/Bangkok")
@@ -62,6 +63,14 @@ def due(db, local, clock):
     )
 
 
+def recover_interrupted(db):
+    db.execute(
+        "UPDATE runs SET status='interrupted', finished=? WHERE status='running'",
+        (now(),),
+    )
+    db.commit()
+
+
 def run(
     root,
     selected=None,
@@ -71,6 +80,8 @@ def run(
     configs=None,
     factory=None,
 ):
+    validate_clock(clock)
+    retention = snapshot_days()
     configs = vendors() if configs is None else configs
     if selected and selected not in configs:
         raise ValueError("Unknown or disabled vendor")
@@ -84,11 +95,7 @@ def run(
             marker.write_text(mode)
         local = datetime.now(THAI)
         run_id = uuid.uuid4().hex
-        db.execute(
-            "UPDATE runs SET status='interrupted', finished=? WHERE status='running'",
-            (now(),),
-        )
-        db.commit()
+        recover_interrupted(db)
         if automatic:
             if not due(db, local, clock):
                 return {}
@@ -133,7 +140,7 @@ def run(
                     fetcher = Fetcher(config, root, record)
                 at = max(r["utc"] for r in fetcher.files.values()) if fixture else start
                 _, previous = latest(db, slug)
-                status, models = collect(config, fetcher, root, at[:10], record)
+                status, models = collect(config, fetcher, at[:10], record)
                 if status == "success" and broken(models, len(previous)):
                     status = "adapter_broken"
                 if status == "success":
@@ -173,12 +180,6 @@ def run(
                     + "\n"
                 )
         if not fixture:
-            cleanup(
-                db,
-                root,
-                now(),
-                int(os.getenv("VMS_SNAPSHOT_DAYS", "365")),
-                int(os.getenv("VMS_RAW_DAYS", "90")),
-            )
+            cleanup(db, now(), retention)
             db.commit()
     return result

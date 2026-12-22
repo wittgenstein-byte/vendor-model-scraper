@@ -6,13 +6,16 @@ from copy import deepcopy
 
 import pytest
 from fastapi.testclient import TestClient
+from source_bodies import bodies, capture_body
 
 import core.links as links_mod
 from core.app import database, run
 from core.history import latest, save
 from core.links import resolve_vendor_links, validate_catalog_page, validate_page_url
-from core.sources import ROOT, allowed, archive, read_raw, vendors
+from core.sources import ROOT, allowed, vendors
 from web.app import create_app
+
+capture_documents = True
 
 
 def _all_six_configs():
@@ -162,11 +165,11 @@ def test_model_index_rejects_unrelated_ids_domains_and_suppressed_links():
 def test_xai_unverified_ids_do_not_get_guessed_paths(tmp_path):
     cfg = vendors()["xai"]
     models = {mid: {"model_id": mid} for mid in ("grok-4.6", "grok-unknown")}
-    pages = resolve_vendor_links(tmp_path, cfg, models, [])
+    pages = resolve_vendor_links(cfg, models, [], bodies)
     assert pages["grok-4.6"]["basis"] == "verified_html"
     assert pages["grok-unknown"] is None
     blocked = {**cfg, "suppressed_model_pages": [pages["grok-4.6"]["url"]]}
-    assert resolve_vendor_links(tmp_path, blocked, models, [])["grok-4.6"] is None
+    assert resolve_vendor_links(blocked, models, [], bodies)["grok-4.6"] is None
 
 
 def test_google_section_anchor_and_missing_anchor_guard(tmp_path):
@@ -180,7 +183,7 @@ def test_google_section_anchor_and_missing_anchor_guard(tmp_path):
         b"(/docs/models/gemini-3.1-pro-preview#gemini-31-pro-preview-customtools)\n"
         b"### gemini-3.1-pro-preview-customtools {#gemini-31-pro-preview-customtools}\n"
     )
-    sha_ok, _, _ = archive(tmp_path, with_anchor_body)
+    sha_ok, _, _ = capture_body(with_anchor_body)
     models_ok = {
         mid: {
             "model_id": mid,
@@ -191,7 +194,7 @@ def test_google_section_anchor_and_missing_anchor_guard(tmp_path):
         }
     }
     diag = {}
-    out = resolve_vendor_links(tmp_path, cfg, models_ok, [], diagnostics=diag)
+    out = resolve_vendor_links(cfg, models_ok, [], bodies, diagnostics=diag)
     assert out[mid] == {
         "url": "https://aistudio.google.com/docs/models/gemini-3.1-pro-preview#gemini-31-pro-preview-customtools",
         "kind": "section",
@@ -200,7 +203,7 @@ def test_google_section_anchor_and_missing_anchor_guard(tmp_path):
 
     # Missing anchor must NOT fall back to bare parent page URL
     no_anchor_body = b"## gemini-3.1-pro-preview {#gemini-31-pro-preview}\n### gemini-3.1-pro-preview-customtools\n"
-    sha_bad, _, _ = archive(tmp_path, no_anchor_body)
+    sha_bad, _, _ = capture_body(no_anchor_body)
     models_bad = {
         mid: {
             "model_id": mid,
@@ -211,7 +214,7 @@ def test_google_section_anchor_and_missing_anchor_guard(tmp_path):
         }
     }
     diag_bad = {}
-    out_bad = resolve_vendor_links(tmp_path, cfg, models_bad, [], diagnostics=diag_bad)
+    out_bad = resolve_vendor_links(cfg, models_bad, [], bodies, diagnostics=diag_bad)
     assert out_bad[mid] is None
     assert diag_bad[mid]["reason"] == "missing_anchor"
 
@@ -230,7 +233,7 @@ def test_anthropic_dated_id_alias_and_conflict_guard(tmp_path):
         b"| Platform | Model ID |\n|---|---|\n"
         b"| Claude API | `claude-haiku-4-5-20251001` |\n"
     )
-    sha, _, _ = archive(tmp_path, detail_body)
+    sha, _, _ = capture_body(detail_body)
     models = {
         mid: {
             "model_id": mid,
@@ -247,10 +250,9 @@ def test_anthropic_dated_id_alias_and_conflict_guard(tmp_path):
         }
     }
     out = resolve_vendor_links(
-        tmp_path,
         cfg,
         models,
-        [{"source": "detail", "status": 200, "url": detail_url, "sha": sha, "model_ids": ["claude-haiku-4-5"]}],
+        [{"source": "detail", "status": 200, "url": detail_url, "sha": sha, "model_ids": ["claude-haiku-4-5"]}], bodies,
     )
     assert out[mid] == {
         "url": "https://platform.claude.com/docs/en/models/haiku-4-5/overview",
@@ -266,24 +268,24 @@ def test_anthropic_dated_id_alias_and_conflict_guard(tmp_path):
         b"| Platform | Model ID |\n|---|---|\n"
         b"| Claude API | `claude-haiku-4-5-20251001` |\n"
     )
-    alt_sha, _, _ = archive(tmp_path, alt_body)
+    alt_sha, _, _ = capture_body(alt_body)
     conflict_models = deepcopy(models)
     conflict_models[mid]["provenance"]["model_id"] = _stub_ev(
         alt_detail_url, alt_sha, f"{mid} / Claude API", f"| Claude API | `{mid}` |"
     )
     diag = {}
-    out_conflict = resolve_vendor_links(tmp_path, cfg, conflict_models, [], diagnostics=diag)
+    out_conflict = resolve_vendor_links(cfg, conflict_models, [], bodies, diagnostics=diag)
     assert out_conflict[mid] is None
     assert diag[mid]["reason"] == "conflicting_links"
 
 
-def test_same_id_different_vendors_and_single_raw_read_per_sha(tmp_path, monkeypatch):
+def test_same_id_different_vendors_use_separate_links(tmp_path):
     cfgs = _all_six_configs()
     body = (
         b"## shared-id {#shared-id}\n"
         b"### shared-variant {#shared-variant}\n"
     )
-    sha, _, _ = archive(tmp_path, body)
+    sha, _, _ = capture_body(body)
 
     google_detail = "https://aistudio.google.com/docs/models/shared-id.md"
     google_models = {
@@ -302,15 +304,7 @@ def test_same_id_different_vendors_and_single_raw_read_per_sha(tmp_path, monkeyp
             },
         },
     }
-    reads = []
-
-    def counting_read(root, digest):
-        reads.append(digest)
-        return read_raw(root, digest)
-
-    monkeypatch.setattr(links_mod, "read_raw", counting_read)
-    google_out = resolve_vendor_links(tmp_path, cfgs["google"], google_models, [])
-    assert reads == [sha]
+    google_out = resolve_vendor_links(cfgs["google"], google_models, [], bodies)
     assert google_out["shared-variant"]["kind"] == "section"
 
     # Same ID on Perplexity gets its own vendor domain check (no Google link leak)
@@ -327,7 +321,7 @@ def test_same_id_different_vendors_and_single_raw_read_per_sha(tmp_path, monkeyp
             },
         }
     }
-    pplx_out = resolve_vendor_links(tmp_path, cfgs["perplexity"], pplx_models, [])
+    pplx_out = resolve_vendor_links(cfgs["perplexity"], pplx_models, [], bodies)
     assert pplx_out["shared-variant"] is None
 
 
@@ -335,6 +329,7 @@ def test_legacy_snapshot_failed_latest_run_and_zero_mutation(tmp_path):
     cfgs = {"google": _all_six_configs()["google"]}
     run(tmp_path, fixture=True, configs=cfgs)
     with database(tmp_path) as db:
+        db.execute("UPDATE snapshots SET model=json_remove(model, '$.model_page')")
         last_ok, models_before = latest(db, "google")
         rid_ok = last_ok["run_id"]
         before_json = json.dumps(models_before, sort_keys=True)
@@ -422,7 +417,7 @@ def test_suppressed_model_pages_and_openai_exclude_slugs(tmp_path):
         )
         is None
     )
-    sha, _, _ = archive(tmp_path, b"placeholder")
+    sha, _, _ = capture_body(b"placeholder")
     models = {
         "gemini-4-carbon": {
             "model_id": "gemini-4-carbon",
@@ -437,7 +432,7 @@ def test_suppressed_model_pages_and_openai_exclude_slugs(tmp_path):
         }
     }
     diag = {}
-    out = resolve_vendor_links(tmp_path, suppressed_cfg, models, [], diagnostics=diag)
+    out = resolve_vendor_links(suppressed_cfg, models, [], bodies, diagnostics=diag)
     assert out["gemini-4-carbon"] is None
     assert diag["gemini-4-carbon"]["reason"] == "suppressed"
 
@@ -448,7 +443,7 @@ def test_removed_model_and_synthetic_vendor_without_resolver(tmp_path):
         _, ms = latest(db, "google")
         m = next(iter(ms.values()))
         # Synthetic adapter without resolve_model_pages must gracefully return None.
-        out = resolve_vendor_links(tmp_path, {"vendor": "no_such_adapter_xyz", "official_domains": []}, {"x": m}, [])
+        out = resolve_vendor_links({"vendor": "no_such_adapter_xyz", "official_domains": []}, {"x": m}, [], bodies)
         assert out == {"x": None}
         # Save a run with a model removed from catalog to ensure /catalog still returns clean changes.
         save(db, "empty-check", "google", [], ms, "2026-12-23T00:00:00+00:00")

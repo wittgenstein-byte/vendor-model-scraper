@@ -4,6 +4,7 @@ import json
 from copy import deepcopy
 from decimal import Decimal
 
+from source_bodies import capture_body, source_text
 from synthetic_vendor_rules import TIME
 from synthetic_vendor_rules.alibaba import (
     REGION,
@@ -17,8 +18,10 @@ from synthetic_vendor_rules.alibaba import (
 from core.app import database
 from core.history import cleanup, save
 from core.models import merge, prompt_token_bounds
-from core.sources import Document, archive, read_raw
+from core.sources import Document
 from scripts.acceptance import claims
+
+capture_documents = True
 
 HOST = "alibaba-round08.invalid"
 MID = "test3.8-flash"
@@ -94,7 +97,7 @@ HTML = f"""<section data-region="Singapore" data-scope="International"><table>
 
 def doc(name, body, root=None):
     sha, clean, _ = (
-        archive(root, body.encode()) if root is not None else ("synthetic", body, False)
+        capture_body(body.encode()) if root is not None else ("synthetic", body, False)
     )
     return Document(f"https://{HOST}/{name}.md", "http_markdown", clean, TIME, sha)
 
@@ -146,9 +149,8 @@ def assemble(
             *extra_rows,
         ],
         {},
-        root,
         {
-            (d.sha, d.url, d.at, d.method)
+            (d.sha, d.url, d.at, d.method): d.text
             for d in (catalog, source, control, params, price_doc, *extra_documents)
         },
         TIME[:10],
@@ -177,7 +179,7 @@ def test_alibaba_mode_proofs_default_and_v09(tmp_path):
     }
     amount, proof = labels["max_input_tokens_by_mode.thinking"]
     assert amount == 730000 and "730,000" in proof["excerpt"]
-    assert proof["excerpt"] in read_raw(tmp_path, proof["raw_sha256"])
+    assert proof["excerpt"] in source_text(proof["raw_sha256"])
     no_default = "\n".join(
         line
         for line in DETAIL.splitlines()
@@ -355,9 +357,9 @@ def test_alibaba_cache_exact_basis_and_evidence_retention(tmp_path):
             events[-1]["old_basis_evidence"]["raw_sha256"],
             events[-1]["new_basis_evidence"]["raw_sha256"],
         ) == (base_doc.sha, new_doc.sha)
-        cleanup(db, tmp_path, "2027-12-21T03:00:00+00:00", snapshot_days=0, raw_days=1)
-    assert read_raw(tmp_path, base_doc.sha) and read_raw(tmp_path, new_doc.sha)
-    assert read_raw(tmp_path, percent.sha)
+        cleanup(db, "2027-12-21T03:00:00+00:00", snapshot_days=0)
+    assert source_text(base_doc.sha) and source_text(new_doc.sha)
+    assert source_text(percent.sha)
     assert not (tmp_path / "raw" / (unrelated.sha + ".gz")).exists()
 
     for patch in (

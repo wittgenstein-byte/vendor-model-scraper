@@ -1,10 +1,14 @@
 from hashlib import sha256
 
 import pytest
+from source_bodies import source_text
 
 from adapters.google import parse
 from core.collect import collect
-from core.sources import ROOT, Document, Replay, read_raw, vendors
+from core.sources import ROOT, Document, Replay, vendors
+
+capture_documents = True
+
 
 
 def card(text):
@@ -53,7 +57,7 @@ def test_baseline(tmp_path):
     log = []
     replay = Replay(ROOT / "tests/fixtures/google/round02", tmp_path, log.append)
     status, items = collect(
-        vendors()["google"], replay, tmp_path, "2026-12-18", log.append
+        vendors()["google"], replay, "2026-12-18", log.append
     )
     assert status == "success" and len(items) == 19
     models = {m["model_id"]: m for m in items}
@@ -71,7 +75,7 @@ def test_baseline(tmp_path):
                 "2025-01" if mid.startswith("gemini-2.") else "2026-03"
             )
             e = m["provenance"]["knowledge_cutoff"]
-            assert e["excerpt"] in read_raw(tmp_path, e["raw_sha256"])
+            assert e["excerpt"] in source_text(e["raw_sha256"])
     assert models["gemini-3.1-pro-preview-customtools"]["cutoff_checks"]
 
 
@@ -89,7 +93,7 @@ def test_new_publication(tmp_path, second, status):
     path = tmp_path / "published.html"
     path.write_bytes(body)
     replay.files[url].update(file=str(path), sha256=sha256(body).hexdigest())
-    _, items = collect(vendors()["google"], replay, tmp_path, "2026-12-18", log.append)
+    _, items = collect(vendors()["google"], replay, "2026-12-18", log.append)
     m = next(m for m in items if m["model_id"] == "gemini-3.1-pro-preview")
     k = m["knowledge_cutoff"]
     assert k["status"] == status

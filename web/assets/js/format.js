@@ -246,8 +246,15 @@ function modelDestination(model, domains) {
   return actionLink("model-index", "search", href, label, label + "\n" + base);
 }
 
+function missingSource() {
+  return '<small class="muted">ไม่มีลิงก์หลักฐาน</small>';
+}
+
 function buildEvidenceAnchor(evidence, allowedDomains) {
   if (!evidence || !evidence.source_url) return { state: "missing" };
+  if (typeof evidence.source_url !== "string" || UNSAFE_PAGE_CHARS.test(evidence.source_url)) {
+    return { state: "invalid" };
+  }
   let url;
   try {
     url = new URL(evidence.source_url);
@@ -279,26 +286,16 @@ function evidenceTooltip(url, evidence, extraTip = "") {
     .join("\n");
 }
 
-function renderRawLink(evidence) {
-  if (!evidence?.raw_sha256) return "";
-  return `<a class="raw" title="ดูต้นฉบับที่บันทึกไว้" aria-label="ดูต้นฉบับที่บันทึกไว้" href="/raw/${encodeURIComponent(evidence.raw_sha256)}" target="_blank" rel="noopener noreferrer">${icon("file-text", { size: 13 })}</a>`;
-}
-
 export function renderEvidenceAction(
   evidence, allowedDomains = [],
   { labelText = "หลักฐาน", subject = "" } = {},
 ) {
   const checked = buildEvidenceAnchor(evidence, allowedDomains);
-  if (checked.state === "missing") return "";
-  if (checked.state === "invalid") return muted("parse_failed");
+  if (checked.state === "missing") return evidence ? missingSource() : "";
+  if (checked.state === "invalid") return missingSource();
   const label = `${labelText}ของ ${subject} · เปิดในแท็บใหม่`;
   const tip = label + "\n" + evidenceTooltip(checked.url, evidence);
-  const ref = actionLink("ref ref-action", "shield-check", checked.url.href, label, tip);
-  const raw = evidence.raw_sha256
-    ? actionLink("raw", "file-text", "/raw/" + encodeURIComponent(evidence.raw_sha256),
-        `ดูต้นฉบับที่บันทึกไว้ · ${label}`)
-    : "";
-  return ref + raw;
+  return actionLink("ref ref-action", "shield-check", checked.url.href, label, tip);
 }
 
 export function renderModelIdentity(
@@ -349,10 +346,11 @@ export function explainValidation(messages) {
 
 export function renderEvidenceLink(value, evidence, allowedDomains = [], extraTip = "") {
   const checked = buildEvidenceAnchor(evidence, allowedDomains);
-  if (checked.state === "missing") return esc(value);
-  if (checked.state === "invalid") return muted("parse_failed");
+  if (checked.state !== "ok") {
+    return esc(value) + (evidence ? " " + missingSource() : "");
+  }
   const tip = evidenceTooltip(checked.url, evidence, extraTip);
-  return `<a class="ref" data-tip="${esc(tip)}" href="${esc(checked.url.href)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>${renderRawLink(evidence)}`;
+  return `<a class="ref" data-tip="${esc(tip)}" href="${esc(checked.url.href)}" target="_blank" rel="noopener noreferrer">${esc(value)}</a>`;
 }
 
 export function normalizeEvidenceList(evidence) {

@@ -8,7 +8,7 @@ import importlib
 import re
 from urllib.parse import urlsplit
 
-from .sources import read_raw, trusted
+from .sources import trusted
 
 _BAD_CHARS = re.compile(r"[\s\\\x00-\x1f\x7f]")
 _BAD_ENCODED = re.compile(r"(?i)%2e|%2f|%5c|%00")
@@ -29,7 +29,6 @@ _BAD_SEGMENTS = frozenset(
 )
 _SLUG_RE = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _FRAGMENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _clean_path_ok(path):
@@ -202,12 +201,8 @@ def model_index(config, model):
     return {"url": base, "field": field}
 
 
-def resolve_vendor_links(root, config, models, run_sources, *, diagnostics=None):
-    """Resolve display-only ``model_page`` objects for one vendor snapshot.
-
-    Reads each required raw document at most once and verifies SHA-256 via
-    ``read_raw``. Missing or expired raw documents never raise.
-    """
+def resolve_vendor_links(config, models, run_sources, documents=None, *, diagnostics=None):
+    """Resolve model pages from current documents or available legacy metadata."""
     resolved = {mid: None for mid in models}
     if not models:
         return resolved
@@ -222,25 +217,16 @@ def resolve_vendor_links(root, config, models, run_sources, *, diagnostics=None)
         return resolved
 
     suppressed = set(config.get("suppressed_model_pages") or ())
-    raw_docs = {}
-    needed_fn = getattr(adapter, "needed_raw_shas", None)
-    if needed_fn is not None:
-        shas = needed_fn(models, run_sources) or ()
-        for sha in dict.fromkeys(shas):
-            if not isinstance(sha, str) or not _SHA256_RE.fullmatch(sha):
-                continue
-            try:
-                raw_docs[sha] = read_raw(root, sha)
-            except (OSError, ValueError, EOFError):
-                continue
-
-    raw_results = resolver(models, run_sources, raw_docs) or {}
+    raw_results = resolver(models, run_sources, documents or {}) or {}
     for mid in models:
         if mid in suppressed:
             if diagnostics is not None:
                 diagnostics[mid] = {"reason": "suppressed"}
             continue
         entry = raw_results.get(mid) or {}
+        if "model_page" in models[mid]:
+            page = models[mid]["model_page"]
+            entry = {"candidates": [page] if isinstance(page, dict) else []}
         raw_candidates = entry.get("candidates") or ()
         reason = entry.get("reason") or "no_model_page"
 

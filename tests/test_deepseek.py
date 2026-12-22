@@ -4,6 +4,7 @@ import json
 from dataclasses import replace
 
 from fastapi.testclient import TestClient
+from source_bodies import capture_body, source_text
 
 from adapters.deepseek import parse
 from core.app import database, run
@@ -16,11 +17,11 @@ from core.sources import (
     Document,
     Replay,
     Unavailable,
-    archive,
-    read_raw,
     vendors,
 )
 from web.app import create_app
+
+capture_documents = True
 
 FLASH = "deepseek-flash"
 PRO = "deepseek-v4-pro"
@@ -123,7 +124,7 @@ def test_deepseek_replay_ac04_specs_prices_reasoning_and_provenance(tmp_path):
             for key, proof in model["provenance"].items():
                 assert proof["source_url"].startswith("https://api-docs.deepseek.com/"), key
                 assert 0 < len(proof["excerpt"]) <= 300, key
-                assert proof["excerpt"] in read_raw(root, proof["raw_sha256"]), key
+                assert proof["excerpt"] in source_text(proof["raw_sha256"]), key
 
             assert len(model["prices"]) == 6
             schedules = set()
@@ -144,7 +145,7 @@ def test_deepseek_replay_ac04_specs_prices_reasoning_and_provenance(tmp_path):
                     proof = price[pkey]
                     assert proof["source_url"] == "https://api-docs.deepseek.com/quick_start/pricing.md"
                     assert 0 < len(proof["excerpt"]) <= 300
-                    assert proof["excerpt"] in read_raw(root, proof["raw_sha256"])
+                    assert proof["excerpt"] in source_text(proof["raw_sha256"])
                 assert "Chinese public holidays" in price["basis_evidence"]["excerpt"]
             # Identical non-time_window schedule string on off_peak & peak so V-05 pairs them
             assert len(schedules) == 1
@@ -195,13 +196,12 @@ def test_deepseek_v05_peak_below_off_peak_warning(tmp_path):
                 return doc
             # Make peak input ($0.10) lower than off-peak input ($0.15) for deepseek-flash
             mutated = doc.text.replace("| $0.3 ", "| $0.10", 1)
-            sha, text, _ = archive(self.root, mutated.encode("utf-8"))
+            sha, text, _ = capture_body(mutated.encode("utf-8"))
             return replace(doc, sha=sha, text=text)
 
     status, models = collect(
         cfg,
         InvertedPeakReplay(FIXTURE_DIR, root, lambda _: None),
-        root,
         "2026-12-18",
         lambda _: None,
     )
@@ -222,13 +222,12 @@ def test_deepseek_non_usd_currency_rejected_v12(tmp_path):
             if source["id"] != "pricing":
                 return doc
             mutated = doc.text.replace("$0.003", "¥0.02 ", 1)
-            sha, text, _ = archive(self.root, mutated.encode("utf-8"))
+            sha, text, _ = capture_body(mutated.encode("utf-8"))
             return replace(doc, sha=sha, text=text)
 
     status, models = collect(
         cfg,
         MixedCurrencyReplay(FIXTURE_DIR, root, lambda _: None),
-        root,
         "2026-12-18",
         lambda _: None,
     )
@@ -257,7 +256,7 @@ def test_deepseek_non_usd_currency_rejected_v12(tmp_path):
             if source["id"] != "pricing":
                 return doc
             mutated = doc.text.replace("$", "¥")
-            sha, text, _ = archive(self.root, mutated.encode("utf-8"))
+            sha, text, _ = capture_body(mutated.encode("utf-8"))
             return replace(doc, sha=sha, text=text)
 
     def factory(config, dest, record):
@@ -285,7 +284,7 @@ def test_deepseek_html_transposed_colspan_rowspan_table(tmp_path):
     </table>
     <p>(2) Off-peak rates are half of the peak rates. Peak hours are 01:00 - 04:00 and 06:00 - 10:00 UTC, Monday through Friday, excluding Chinese public holidays. All other hours are off-peak, including weekends and Chinese public holidays in full.</p>
     """
-    sha, text, _ = archive(tmp_path, html.encode("utf-8"))
+    sha, text, _ = capture_body(html.encode("utf-8"))
     url = "https://api-docs.deepseek.com/quick_start/pricing.md"
     doc = Document(url, "http_markdown", text, "2026-12-18T04:13:14Z", sha)
     rows = parse("pricing", doc)
@@ -310,7 +309,7 @@ def test_deepseek_html_transposed_colspan_rowspan_table(tmp_path):
 def test_deepseek_fr09_evidence_check(tmp_path):
     cfg = enabled_config()
     body = b"MODEL | deepseek-v4-pro\nCONTEXT LENGTH | 1M\nOFF-PEAK | $0.66\n"
-    sha, _, _ = archive(tmp_path, body)
+    sha, _, _ = capture_body(body)
     url = "https://api-docs.deepseek.com/quick_start/pricing.md"
     good = {
         "source_url": url,
@@ -320,7 +319,7 @@ def test_deepseek_fr09_evidence_check(tmp_path):
         "fetched_at": "2026-12-18T04:13:14Z",
         "locator": "Model Details / deepseek-v4-pro",
     }
-    docs = {(sha, url, "2026-12-18T04:13:14Z", "http_markdown")}
+    docs = {(sha, url, "2026-12-18T04:13:14Z", "http_markdown"): source_text(sha)}
 
     for bad_proof in (
         None,
@@ -356,7 +355,7 @@ def test_deepseek_fr09_evidence_check(tmp_path):
                 }
             ],
         }
-        merged = merge(cfg, [item], {}, tmp_path, docs, "2026-12-18")[0]
+        merged = merge(cfg, [item], {}, docs, "2026-12-18")[0]
         assert merged["context_window"] == {"status": "parse_failed"}
         assert merged["prices"][0]["status"] == "parse_failed"
         assert "amount_usd" not in merged["prices"][0]
@@ -450,7 +449,7 @@ def test_deepseek_kr02_price_history_replay(tmp_path):
             if source["id"] != "pricing":
                 return doc
             mutated = doc.text.replace("$0.66", "$0.80", 1).replace("$1.32", "$1.60", 1)
-            sha, text, _ = archive(self.root, mutated.encode("utf-8"))
+            sha, text, _ = capture_body(mutated.encode("utf-8"))
             return replace(doc, sha=sha, text=text, at="2026-12-20T04:13:14.000000Z")
 
     def factory(config, dest, record):
@@ -480,11 +479,11 @@ def test_deepseek_kr02_price_history_replay(tmp_path):
         assert by_window["peak"]["new_amount_usd"] == "1.60"
         assert by_window["peak"]["change_pct"] == "21.21"
         for ev in events3:
-            assert ev["old_evidence"]["excerpt"] in read_raw(
-                root, ev["old_evidence"]["raw_sha256"]
+            assert ev["old_evidence"]["excerpt"] in source_text(
+                ev["old_evidence"]["raw_sha256"]
             )
-            assert ev["new_evidence"]["excerpt"] in read_raw(
-                root, ev["new_evidence"]["raw_sha256"]
+            assert ev["new_evidence"]["excerpt"] in source_text(
+                ev["new_evidence"]["raw_sha256"]
             )
 
     # Run 4: Replay modified prices again -> zero duplicate events

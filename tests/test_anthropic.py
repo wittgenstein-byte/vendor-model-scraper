@@ -1,9 +1,13 @@
 import json
 
+from source_bodies import source_text
+
 from core.app import database, run
 from core.history import latest
-from core.sources import ROOT, Replay, Unavailable, read_raw, vendors
+from core.sources import ROOT, Replay, Unavailable, vendors
 from scripts.acceptance import build, csv_read
+
+capture_documents = True
 
 OPUS = "claude-opus-5-5"
 HAIKU = "claude-haiku-5-5"
@@ -36,7 +40,7 @@ def test_anthropic_replay_and_evidence(tmp_path):
         } == {("reliable", "2026-06"), ("training", "2026-06")}
         for kind, proof in opus["provenance"]["cutoff_by_kind"].items():
             assert kind in proof["locator"]
-            assert proof["excerpt"] in read_raw(root, proof["raw_sha256"])
+            assert proof["excerpt"] in source_text(proof["raw_sha256"])
         assert opus["reasoning"]["always_on"] is True
         assert opus["reasoning"]["default"] == "high"
         assert models[HAIKU]["reasoning"]["default"] is None
@@ -94,7 +98,7 @@ def test_anthropic_replay_and_evidence(tmp_path):
     assert {
         r["model_id"]
         for r in csv_read(pack / "catalog.csv")
-        if r["automatic"] == "present"
+        if r["automatic"] == "dashboard_model"
     } == set(models)
 
 

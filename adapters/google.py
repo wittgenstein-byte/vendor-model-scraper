@@ -1006,17 +1006,6 @@ def _google_detail_source(mid, model, sources):
     return None, None
 
 
-def needed_raw_shas(models, sources):
-    shas = set()
-    for mid, model in models.items():
-        if _google_catalog_link(model):
-            continue
-        _, sha = _google_detail_source(mid, model, sources)
-        if sha:
-            shas.add(sha)
-    return shas
-
-
 def resolve_model_pages(models, sources, raw_docs):
     result = {}
     for mid, model in models.items():

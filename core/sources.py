@@ -38,6 +38,8 @@ def vendors(folder=ROOT / "vendors", *, include_disabled=False):
 
 
 def trusted(url, config):
+    if not isinstance(url, str):
+        return False
     try:
         u = urlsplit(url)
         return (
@@ -46,7 +48,7 @@ def trusted(url, config):
             and u.username is None
             and u.password is None
             and u.port in (443, None)
-            and not re.search(r"[\s\\\x00-\x1f]", url)
+            and not re.search(r"[\s\\\x00-\x1f\x7f]", url)
         )
     except ValueError:
         return False
@@ -115,23 +117,10 @@ class Document:
         return evidence
 
 
-def archive(root, body):
+def prepare_body(body):
     clean = SECRET.sub(b"[REDACTED]", body)
     sha = hashlib.sha256(clean).hexdigest()
-    path = root / "raw" / (sha + ".gz")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists():
-        path.write_bytes(gzip.compress(clean))
     return sha, clean.decode("utf-8", errors="replace"), clean != body
-
-
-def read_raw(root, sha):
-    if not re.fullmatch(r"[0-9a-f]{64}", sha):
-        raise ValueError("Invalid digest")
-    raw = gzip.decompress((root / "raw" / (sha + ".gz")).read_bytes())
-    if hashlib.sha256(raw).hexdigest() != sha:
-        raise ValueError("Checksum mismatch")
-    return raw.decode("utf-8", errors="replace")
 
 
 class Unavailable(Exception):
@@ -168,7 +157,7 @@ class Fetcher:
                 res = self.client.get(
                     url, headers={"User-Agent": AGENT}, follow_redirects=False
                 )
-                sha, text, redacted = archive(self.root, res.content)
+                sha, text, redacted = prepare_body(res.content)
                 if res.is_redirect and res.headers.get("location"):
                     try:
                         target = urlsplit(urljoin(url, res.headers["location"]))
@@ -266,8 +255,8 @@ class Replay:
             raise Unavailable("no fixture")
         meta = self.files[url]
         body = (self.folder / meta["file"]).read_bytes()
-        sha, text, cleaned = archive(
-            self.root, gzip.decompress(body) if meta["file"].endswith(".gz") else body
+        sha, text, cleaned = prepare_body(
+            gzip.decompress(body) if meta["file"].endswith(".gz") else body
         )
         if sha != meta["sha256"]:
             raise ValueError("Fixture checksum mismatch")
@@ -283,4 +272,6 @@ class Replay:
                 "seconds": 0,
             }
         )
+        if str(meta["status"]) != "200" or BLOCK.search(text):
+            raise Unavailable(f"fixture HTTP {meta['status']} or blocked")
         return Document(url, source["method"], text, meta["utc"], sha, ids)
