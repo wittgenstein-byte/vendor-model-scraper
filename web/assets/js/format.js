@@ -9,6 +9,7 @@ import {
   TIME_WINDOW_NAMES,
   UNIT_NAMES,
 } from "./constants.js";
+import { icon } from "./icons.js";
 
 const THAI_DATE = new Intl.DateTimeFormat("th-TH", {
   timeZone: "Asia/Bangkok",
@@ -81,6 +82,38 @@ export function money(value) {
   return MONEY.format(Number(value));
 }
 
+export function formatUsd(value) {
+  if (value == null || value === "") return "—";
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value);
+  return "$" + money(num);
+}
+
+export function formatDeltaPct(value, { decimals = 1, arrow = true } = {}) {
+  if (value == null || value === "") return "";
+  const num = Number(value);
+  if (!Number.isFinite(num)) return "";
+  const fixed = Math.abs(num).toFixed(decimals);
+  if (num > 0) return `+${fixed}%${arrow ? " ↑" : ""}`;
+  if (num < 0) return `-${fixed}%${arrow ? " ↓" : ""}`;
+  return `${fixed}%`;
+}
+
+export function formatDeltaHtml(value, { decimals = 1 } = {}) {
+  const num = value == null || value === "" ? NaN : Number(value);
+  if (!Number.isFinite(num)) return "";
+  if (num === 0) return `<span class="muted">${esc(formatDeltaPct(0, { decimals, arrow: false }))}</span>`;
+  const cls = num > 0 ? "up" : "down";
+  return `<span class="${cls}">${esc(formatDeltaPct(num, { decimals, arrow: true }))}</span>`;
+}
+
+export function formatShortThaiDate(input) {
+  const ymd = typeof input === "string" && /^\d{4}-\d{2}(?:-\d{2})?$/.test(input)
+    ? input
+    : toThaiYmd(input);
+  return ymd ? formatShutdownDate(ymd) : "—";
+}
+
 export function tag(status) {
   return `<span class="tag ${esc(status)}">${esc(label(status))}</span>`;
 }
@@ -146,7 +179,7 @@ export function renderEvidenceLink(value, evidence, allowedDomains = [], extraTi
     .join("\n");
   const attrs = ' target="_blank" rel="noopener noreferrer"';
   const raw = evidence.raw_sha256
-    ? `<a class="raw" title="ดูต้นฉบับที่บันทึกไว้" aria-label="ดูต้นฉบับที่บันทึกไว้" href="/raw/${encodeURIComponent(evidence.raw_sha256)}"${attrs}>▤</a>`
+    ? `<a class="raw" title="ดูต้นฉบับที่บันทึกไว้" aria-label="ดูต้นฉบับที่บันทึกไว้" href="/raw/${encodeURIComponent(evidence.raw_sha256)}"${attrs}>${icon("file-text", { size: 13 })}</a>`
     : "";
   return `<a class="ref" data-tip="${esc(tip)}" href="${esc(url.href)}"${attrs}>${esc(value)}</a>${raw}`;
 }
@@ -332,6 +365,19 @@ export function formatConditionText(cond, { compact = false } = {}) {
   if (typeof cond !== "object") return String(cond);
   const { primary, notes } = formatConditionParts(cond, { compact });
   return [...primary, ...notes].map((item) => item.text).join(" · ");
+}
+
+export function formatSeriesLabel(item) {
+  if (!item || typeof item !== "object") return "";
+  return [
+    formatComponent(item.component),
+    formatTier(item.service_tier),
+    formatUnit(item.unit),
+    formatRegion(item.region),
+    formatConditionText(item.condition, { compact: true }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function formatConditionHtml(cond, evidence, allowedDomains = [], basisEvidence = null) {

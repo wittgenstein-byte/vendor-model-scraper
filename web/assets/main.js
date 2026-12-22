@@ -1,8 +1,10 @@
 import { createCatalogApi } from "./js/api.js";
 import { renderIsolated } from "./js/components/boundary.js";
-import { NAV_ICONS, NAV_PAGES, PAGE_NAMES, POLL_INTERVAL_MS } from "./js/constants.js";
+import { renderSkeletonView } from "./js/components/skeleton.js";
+import { NAV_ICON_NAMES, NAV_PAGES, PAGE_NAMES, POLL_INTERVAL_MS } from "./js/constants.js";
 import { downloadCsv } from "./js/csv.js";
 import { esc, formatThaiDate, label, refKey } from "./js/format.js";
+import { icon } from "./js/icons.js";
 import { normalizeCatalog } from "./js/schema.js";
 import { createStore, parseRouteHash } from "./js/store.js";
 import { mountTooltip } from "./js/tooltip.js";
@@ -60,10 +62,14 @@ function buildRenderContext(catalog, tableList) {
 function renderAlerts(state) {
   const notices = [];
   if (state.actionError) {
-    notices.push(`<div class="notice notice-error">${esc(state.actionError)}</div>`);
+    notices.push(
+      `<div class="notice notice-error">${icon("x-circle", { size: 15 })}<span>${esc(state.actionError)}</span></div>`,
+    );
   }
   if (state.loadError) {
-    notices.push(`<div class="notice notice-error">${esc(state.loadError)}</div>`);
+    notices.push(
+      `<div class="notice notice-error">${icon("x-circle", { size: 15 })}<span>${esc(state.loadError)}</span></div>`,
+    );
   }
   const db = state.catalog;
   if (db) {
@@ -75,19 +81,21 @@ function renderAlerts(state) {
         missing.push(v.name);
       } else if (last && last.status !== "success" && last.status !== "running") {
         notices.push(
-          `<div class="notice">${esc(v.name)} · ${esc(label(last.status))}` +
+          `<div class="notice">${icon("alert-triangle", { size: 15 })}<span>${esc(v.name)} · ${esc(label(last.status))}` +
             (v.last
-              ? ` · ใช้ข้อมูลเก่า ณ ${formatThaiDate(v.last.finished)}`
+              ? ` · ใช้ข้อมูลเก่า ณ ${esc(formatThaiDate(v.last.finished))}`
               : " · ยังไม่มีข้อมูลที่อ่านได้") +
-            "</div>",
+            "</span></div>",
         );
       }
     }
     if (missing.length === entries.length && entries.length > 0) {
-      notices.push('<div class="notice">ยังไม่มีข้อมูล กดดึงข้อมูลทั้งหมดเพื่อเริ่มต้น</div>');
+      notices.push(
+        `<div class="notice">${icon("info", { size: 15 })}<span>ยังไม่มีข้อมูล กดดึงข้อมูลทั้งหมดเพื่อเริ่มต้น</span></div>`,
+      );
     } else if (missing.length > 0) {
       notices.push(
-        `<div class="notice">ยังไม่มีข้อมูลสำหรับ ${esc(missing.join(", "))} · กดดึงข้อมูลเพื่อเริ่มต้น</div>`,
+        `<div class="notice">${icon("info", { size: 15 })}<span>ยังไม่มีข้อมูลสำหรับ ${esc(missing.join(", "))} · กดดึงข้อมูลเพื่อเริ่มต้น</span></div>`,
       );
     }
   }
@@ -99,10 +107,11 @@ function renderNav(page) {
   if (!nav) return;
   nav.innerHTML = NAV_PAGES.map((p, i) => {
     const selected = p === page || (page === "detail" && p === "models");
+    const attrs = selected ? ' class="selected" aria-current="page"' : "";
     return (
-      `<a href="#${p}" class="${selected ? "selected" : ""}">` +
-      `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${NAV_ICONS[i]}"/></svg>` +
-      `${esc(PAGE_NAMES[p])}</a>`
+      `<a href="#${p}"${attrs}>` +
+      icon(NAV_ICON_NAMES[i], { size: 17 }) +
+      `<span>${esc(PAGE_NAMES[p])}</span></a>`
     );
   }).join("");
 }
@@ -122,28 +131,32 @@ function renderChrome(state) {
     eyebrowEl.textContent = db.demo
       ? `ข้อมูลทดสอบ · Phase 0${vendorNames.length > 1 ? ` · ${vendorNames.length} ผู้ให้บริการ` : ""}`
       : vendorNames.length > 1
-        ? `เปิดดึงข้อมูล ${vendorNames.length} ราย · ${vendorNames.join(" · ")}`
-        : "ทะเบียนโมเดล / " + vendorNames.join(", ");
+        ? `ทะเบียนโมเดล · เปิดใช้งาน ${vendorNames.length} ผู้ให้บริการ`
+        : "ทะเบียนโมเดล · " + vendorNames.join(", ");
   }
   const busy = Boolean(
     state.refreshing || db?.busy || db?.runs?.some((r) => r.status === "running"),
   );
   if (refreshEl) {
-    const inactive = state.filters.vendor && !db?.vendors?.[state.filters.vendor];
+    const inactive = Boolean(state.filters.vendor && db && !db.vendors?.[state.filters.vendor]);
     refreshEl.disabled = Boolean(busy || inactive);
-    refreshEl.textContent = busy
+    const refreshIcon = inactive
+      ? icon("ban", { size: 15 })
+      : icon("refresh-cw", { size: 15, className: busy ? "is-spinning" : "" });
+    const refreshLabel = busy
       ? "กำลังดึงข้อมูล…"
       : inactive
         ? "ปิดการดึงข้อมูล"
-      : db?.demo
-        ? "รันชุดทดสอบ"
-        : state.filters.vendor
-          ? "↻ ดึงข้อมูลรายนี้"
-          : "↻ ดึงข้อมูลทั้งหมด";
+        : db?.demo
+          ? "รันชุดทดสอบ"
+          : state.filters.vendor
+            ? "ดึงข้อมูลรายนี้"
+            : "ดึงข้อมูลทั้งหมด";
+    refreshEl.innerHTML = `${refreshIcon}<span>${esc(refreshLabel)}</span>`;
   }
   if (freshnessEl) {
-    freshnessEl.textContent = db?.runs?.length
-      ? `รอบล่าสุด ${formatThaiDate(db.runs[0].started)}`
+    freshnessEl.innerHTML = db?.runs?.length
+      ? `${icon("clock", { size: 13 })}<span>รอบล่าสุด ${esc(formatThaiDate(db.runs[0].started))}</span>`
       : "";
   }
   if (alertEl) alertEl.innerHTML = renderAlerts(state);
@@ -153,7 +166,19 @@ function renderApp() {
   const state = store.get();
   renderChrome(state);
   const viewEl = $("view");
-  if (!viewEl || !state.catalog) return;
+  if (!viewEl) return;
+  if (!state.catalog) {
+    viewEl.innerHTML = state.loadError
+      ? renderIsolated(
+          PAGE_NAMES[state.page] || PAGE_NAMES.home,
+          () => {
+            throw new Error(state.loadError);
+          },
+          { onError: logBoundaryError },
+        )
+      : renderSkeletonView(state.page);
+    return;
+  }
 
   store.ensureVisibleCols(MODEL_COLUMNS);
   const tableList = [];
@@ -185,7 +210,7 @@ function renderApp() {
 function patchOverviewResults() {
   const state = store.get();
   const slot = document.querySelector('[data-slot="overview-results"]');
-  if (!slot) return;
+  if (!slot || !state.catalog) return;
   renderChrome(state);
   const ctx = buildRenderContext(state.catalog, []);
   slot.innerHTML = renderIsolated("ภาพรวม", () => renderOverviewResults(state, ctx), {
@@ -210,8 +235,11 @@ function patchModelsTable() {
 
 function applyRoute() {
   const state = store.get();
-  store.setRoute(parseRouteHash(location.hash, state.catalog));
+  const prevPage = state.page;
+  const nextRoute = parseRouteHash(location.hash, state.catalog);
+  store.setRoute(nextRoute);
   renderApp();
+  if (prevPage !== nextRoute.page) window.scrollTo(0, 0);
 }
 
 async function load() {
@@ -233,7 +261,7 @@ async function load() {
   } catch (err) {
     if (err?.name === "AbortError") return;
     store.setLoadError(err?.message || "อ่านข้อมูลไม่สำเร็จ โปรดลองอีกครั้ง");
-    renderChrome(store.get());
+    renderApp();
     console.error(err);
   } finally {
     if (loadController?.signal === signal) loadController = null;
@@ -266,12 +294,14 @@ document.addEventListener("click", (ev) => {
   const btn = ev.target.closest?.("[data-action]");
   if (!btn) {
     const tr = ev.target.closest?.("tr[data-href]");
-    if (tr && !ev.target.closest?.("a")) location.hash = tr.dataset.href;
+    if (tr && !ev.target.closest?.("a, button")) location.hash = tr.dataset.href;
     return;
   }
   const { action, key } = btn.dataset;
   if (action === "retry-load") {
     store.setActionError(null);
+    store.setLoadError(null);
+    if (!store.get().catalog) renderApp();
     load();
     return;
   }
@@ -310,8 +340,7 @@ document.addEventListener("change", (ev) => {
       patchOverviewResults();
       return;
     }
-  }
-  else if (el.dataset?.col) store.toggleColumn(el.dataset.col, el.checked);
+  } else if (el.dataset?.col) store.toggleColumn(el.dataset.col, el.checked);
   else return;
   renderApp();
 });
@@ -340,4 +369,6 @@ Object.defineProperty(globalThis, "tables", {
 globalThis.render = renderApp;
 globalThis.saveCSV = (table) => downloadCsv(table, { vendor: store.get().filters.vendor });
 
+store.setRoute(parseRouteHash(location.hash, null));
+renderApp();
 load();

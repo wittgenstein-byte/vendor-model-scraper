@@ -2,7 +2,7 @@ import { renderIsolated } from "../components/boundary.js";
 import { buildRow, cell, deprecationCell, fieldCell } from "../components/cells.js";
 import { renderPriceChart } from "../components/chart.js";
 import { renderTable } from "../components/table.js";
-import { DEPRECATION_FIELDS, FIELD_NAMES } from "../constants.js";
+import { DEPRECATION_FIELDS, FIELD_DESCRIPTIONS, FIELD_NAMES } from "../constants.js";
 import {
   esc,
   explainValidation,
@@ -15,23 +15,55 @@ import {
   normalizeEvidenceList,
   refKey,
   renderEvidenceLink,
+  tag,
 } from "../format.js";
+import { icon } from "../icons.js";
 import { renderEventsTable } from "./events.js";
+
+function renderMetaRibbon(model, ctx) {
+  const facts = [];
+  if (model.context_window?.status === "ok" && model.context_window.value != null) {
+    facts.push(`Context ${model.context_window.approximate ? "≈ " : ""}${money(model.context_window.value)}`);
+  }
+  if (model.max_output_tokens?.status === "ok") {
+    if (model.max_output_tokens.value != null) {
+      facts.push(`Max output ${money(model.max_output_tokens.value)}`);
+    } else if (model.max_output_tokens.raw) {
+      facts.push(`Max output: ${model.max_output_tokens.raw}`);
+    }
+  }
+  if (model.knowledge_cutoff?.status === "ok" && model.knowledge_cutoff.values?.length) {
+    facts.push(`Cutoff ${model.knowledge_cutoff.values.map((v) => v.value).join(" · ")}`);
+  }
+
+  return (
+    `<div class="model-meta-ribbon" aria-label="สรุปข้อมูลรุ่น">` +
+    `<code>${esc(model.model_id)}</code>` +
+    `<span>${esc(ctx.vendorName(model.vendor))}</span>` +
+    (model.category ? `<span>${esc(model.category)}</span>` : "") +
+    tag(model.lifecycle || "unknown") +
+    tag(model.validation?.result || "pass") +
+    facts.map((fact) => `<span class="muted">${esc(fact)}</span>`).join("") +
+    `</div>`
+  );
+}
 
 export function renderDetailView(state, ctx) {
   const db = state.catalog;
   const m = db.models.find((item) => refKey(item) === state.params);
-  const eyebrowHtml = state.detailBack === "home"
-    ? '<a href="#home">← ภาพรวม</a>'
-    : '<a href="#models">← ตารางโมเดล</a>';
+  const eyebrowHtml =
+    state.detailBack === "home"
+      ? `<a href="#home">${icon("arrow-left", { size: 14 })}<span>ภาพรวม</span></a>`
+      : `<a href="#models">${icon("arrow-left", { size: 14 })}<span>ตารางโมเดล</span></a>`;
   if (!m) {
     return {
       eyebrowHtml,
-      bodyHtml: "<p>ไม่พบโมเดลนี้ในข้อมูลล่าสุด</p>",
+      bodyHtml: `<section class="panel pad"><p>ไม่พบโมเดลนี้ในข้อมูลล่าสุด</p></section>`,
     };
   }
   const allowed = ctx.domainsOf(m.vendor);
   const titleHtml = renderEvidenceLink(m.display_name, m.provenance?.display_name, allowed);
+  const ribbonHtml = renderMetaRibbon(m, ctx);
 
   const specsHtml = renderIsolated(
     "ข้อมูลโมเดล",
@@ -47,11 +79,12 @@ export function renderDetailView(state, ctx) {
         "max_output_tokens",
         "knowledge_cutoff",
         "reasoning",
-      ].map((k) => [FIELD_NAMES[k], fieldCell(m, k, allowed)]);
+      ].map((k) => [k, FIELD_NAMES[k], fieldCell(m, k, allowed)]);
 
       if (DEPRECATION_FIELDS.some((k) => m[k])) {
         for (const key of DEPRECATION_FIELDS) {
           entries.push([
+            key,
             FIELD_NAMES[key],
             deprecationCell(key, m[key], m.provenance?.[key], allowed),
           ]);
@@ -60,6 +93,7 @@ export function renderDetailView(state, ctx) {
       if (m.reasoning?.status === "ok") {
         if (m.reasoning.control) {
           entries.push([
+            "reasoning",
             "Thinking control",
             cell(
               m.reasoning.control,
@@ -70,6 +104,7 @@ export function renderDetailView(state, ctx) {
         }
         if (m.reasoning.always_on) {
           entries.push([
+            "reasoning",
             "Thinking mode",
             cell(
               "always_on",
@@ -80,6 +115,7 @@ export function renderDetailView(state, ctx) {
         }
         if (m.reasoning.toggle_supported) {
           entries.push([
+            "reasoning",
             "Thinking toggle",
             cell(
               "toggle_supported",
@@ -95,6 +131,7 @@ export function renderDetailView(state, ctx) {
         ) {
           const aliasText = formatReasoningAliases(m.reasoning.aliases);
           entries.push([
+            "reasoning",
             "Thinking aliases",
             cell(
               aliasText,
@@ -106,6 +143,7 @@ export function renderDetailView(state, ctx) {
         if (m.reasoning.budget_range) {
           const budgetText = formatBudgetRange(m.reasoning.budget_range);
           entries.push([
+            "reasoning",
             "Thinking budget",
             cell(
               budgetText,
@@ -116,10 +154,11 @@ export function renderDetailView(state, ctx) {
         }
       }
       if (m.price_reason) {
-        entries.push(["V-13", cell("missing_pair")]);
+        entries.push(["reason", "V-13", cell("missing_pair")]);
       }
       if (m.max_output_tokens_default != null) {
         entries.push([
+          "max_output_tokens_default",
           FIELD_NAMES.max_output_tokens_default,
           cell(
             m.max_output_tokens_default,
@@ -131,13 +170,19 @@ export function renderDetailView(state, ctx) {
       for (const field of ["max_input_tokens", "max_output_tokens"]) {
         for (const [mode, value] of Object.entries(m[field + "_by_mode"] || {})) {
           entries.push([
+            field,
             `${FIELD_NAMES[field]} · ${mode}`,
-            cell(value, m.provenance?.[field + "_by_mode." + mode] || m.provenance?.[field], money(value)),
+            cell(
+              value,
+              m.provenance?.[field + "_by_mode." + mode] || m.provenance?.[field],
+              money(value),
+            ),
           ]);
         }
         for (const [mode, choices] of Object.entries(m[field]?.mode_conflicts || {})) {
           for (const choice of choices) {
             entries.push([
+              field,
               `${FIELD_NAMES[field]} · ${mode} · ข้อมูลขัดกัน`,
               cell(choice.value, choice.evidence, money(choice.value)),
             ]);
@@ -147,7 +192,7 @@ export function renderDetailView(state, ctx) {
       for (const k of ["context_window", "max_input_tokens", "max_output_tokens", "reasoning"]) {
         for (const c of m[k]?.choices || []) {
           const formatted = formatFieldValue(k, c.value);
-          entries.push([FIELD_NAMES[k] + " · หลักฐาน", cell(formatted, c.evidence, formatted)]);
+          entries.push([k, FIELD_NAMES[k] + " · หลักฐาน", cell(formatted, c.evidence, formatted)]);
         }
       }
       const cutoff = m.knowledge_cutoff || {};
@@ -161,39 +206,51 @@ export function renderDetailView(state, ctx) {
           locator: s.locator,
         },
       }));
-      const details = entries.map(([k, v]) => ({
-        vendor: m.vendor,
-        cells: {
-          field: cell(k),
-          value: v,
-          cutoff_status: cell(k === FIELD_NAMES.knowledge_cutoff ? cutoff.status : null),
-          precision: cell(
-            k === FIELD_NAMES.knowledge_cutoff
-              ? cutoff.values?.map((x) => x.precision).join(", ")
-              : null,
-          ),
-          kind: cell(
-            k === FIELD_NAMES.knowledge_cutoff
-              ? cutoff.values?.map((x) => x.kind).join(", ")
-              : null,
-          ),
-          reason:
-            k === FIELD_NAMES.knowledge_cutoff
-              ? { ...cell(m.cutoff_reason), sources: audits.map((s) => s.proof) }
-              : cell(k === "V-13" ? m.price_reason : null),
-        },
-      }));
+      const details = entries.map(([fieldKey, labelText, v]) => {
+        const desc = fieldKey && FIELD_DESCRIPTIONS?.[fieldKey];
+        const fieldCellObj = desc
+          ? cell(
+              labelText,
+              null,
+              labelText,
+              `<span class="th-wrap"><span>${esc(labelText)}</span>` +
+                `<button type="button" class="th-hint" data-tip="${esc(desc)}" aria-label="${esc(`คำอธิบาย ${labelText}: ${desc}`)}">${icon("help-circle", { size: 12 })}</button></span>`,
+            )
+          : cell(labelText);
+        return {
+          vendor: m.vendor,
+          cells: {
+            field: fieldCellObj,
+            value: v,
+            cutoff_status: cell(labelText === FIELD_NAMES.knowledge_cutoff ? cutoff.status : null),
+            precision: cell(
+              labelText === FIELD_NAMES.knowledge_cutoff
+                ? cutoff.values?.map((x) => x.precision).join(", ")
+                : null,
+            ),
+            kind: cell(
+              labelText === FIELD_NAMES.knowledge_cutoff
+                ? cutoff.values?.map((x) => x.kind).join(", ")
+                : null,
+            ),
+            reason:
+              labelText === FIELD_NAMES.knowledge_cutoff
+                ? { ...cell(m.cutoff_reason), sources: audits.map((s) => s.proof) }
+                : cell(labelText === "V-13" ? m.price_reason : null),
+          },
+        };
+      });
       const checks = audits
         .map((s) =>
           renderEvidenceLink(s.reason ? `${s.source} · ${s.reason}` : s.source, s.proof, allowed),
         )
         .join("<br>");
       const notice = m.validation?.messages?.length
-        ? `<div class="notice">${esc(explainValidation(m.validation.messages))}</div>`
+        ? `<div class="notice">${icon("alert-triangle", { size: 15 })}<span>${esc(explainValidation(m.validation.messages))}</span></div>`
         : "";
       const auditBar =
         checks && m.category === "text"
-          ? `<div class="panel pad">เอกสารที่ตรวจสำหรับ Knowledge cutoff · ${checks}</div>`
+          ? `<div class="panel pad">${icon("shield-check", { size: 15 })} เอกสารที่ตรวจสำหรับ Knowledge cutoff · ${checks}</div>`
           : "";
       return (
         notice +
@@ -303,6 +360,6 @@ export function renderDetailView(state, ctx) {
   return {
     titleHtml,
     eyebrowHtml,
-    bodyHtml: specsHtml + pricesHtml + chartHtml + eventsHtml,
+    bodyHtml: ribbonHtml + specsHtml + chartHtml + pricesHtml + eventsHtml,
   };
 }

@@ -1,5 +1,6 @@
 """Real browser checks use only loopback and the offline replay."""
 
+import asyncio
 import csv
 import io
 import os
@@ -567,5 +568,250 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert not console_errors, console_errors
             browser.close()
     finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+
+@pytest.mark.browser
+def test_redesign_invariants(tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    run(tmp_path, fixture=True)
+    inner_app = create_app(tmp_path, True)
+    catalog_gate = threading.Event()
+
+    async def gated_app(scope, receive, send):
+        if (
+            scope["type"] == "http"
+            and scope.get("path") == "/catalog"
+            and not catalog_gate.is_set()
+        ):
+            await asyncio.to_thread(catalog_gate.wait, 5.0)
+        await inner_app(scope, receive, send)
+
+    config = uvicorn.Config(
+        gated_app, host="127.0.0.1", port=0, log_level="error"
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+        port = server.servers[0].sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel=os.getenv("VMS_BROWSER", "chrome"), headless=True
+            )
+            page = browser.new_page(viewport={"width": 1400, "height": 920})
+            page_errors = []
+            console_errors = []
+            page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+            page.on(
+                "console",
+                lambda msg: console_errors.append(msg.text)
+                if msg.type == "error"
+                else None,
+            )
+
+            # 1. Zero-CLS skeleton renders before /catalog resolves with ZERO <table>/<tbody>.
+            page.goto(base, wait_until="domcontentloaded")
+            skel = page.locator('#view .skeleton-shell[role="status"][aria-busy="true"]')
+            skel.wait_for(state="visible", timeout=5000)
+            assert page.locator("table").count() == 0
+            assert page.locator("tbody").count() == 0
+
+            catalog_gate.set()
+            page.wait_for_selector("table.overview-table", timeout=7000)
+            assert page.locator(".skeleton-shell").count() == 0
+            assert page.locator(".kpi-strip .kpi-cell").count() == 4
+
+            # 2. Crisp Lucide SVG icons & ARIA semantics in nav, actions, and sortable headers.
+            assert page.locator("#nav a svg.icon").count() == 5
+            assert page.locator('#nav a[aria-current="page"]').count() == 1
+            assert page.locator('#nav a.selected[aria-current="page"][href="#home"]').count() == 1
+            assert page.locator("#refresh svg.icon").count() >= 1
+
+            page.locator('nav a[href="#models"]').click()
+            page.wait_for_selector("table.data-table", timeout=5000)
+            assert page.locator('#nav a[aria-current="page"][href="#models"]').count() == 1
+            assert page.locator('th[scope="col"][aria-sort="none"]').count() >= 5
+            assert page.locator('[data-action="csv"] svg.icon').count() >= 1
+            assert page.locator('[data-action="columns"] svg.icon').count() >= 1
+
+            first_sort = page.locator('th[scope="col"] button.th-sort').first
+            first_sort.click()
+            assert page.locator('th[scope="col"][aria-sort="ascending"]').count() == 1
+            page.locator('th[scope="col"][aria-sort="ascending"] button.th-sort').click()
+            assert page.locator('th[scope="col"][aria-sort="descending"]').count() == 1
+
+            hint = page.locator("th .th-hint[data-tip]").first
+            hint.focus()
+            assert page.locator("#tooltip").is_visible()
+            assert len(page.locator("#tooltip").inner_text().strip()) > 3
+
+            # 3. D-03 Price chart: gridlines, legend, scheduled marker, interactive .plot-hit tooltip.
+            page.goto(f"{base}/#detail/google%2Fgemini-4-carbon")
+            page.wait_for_selector("svg.plot", timeout=5000)
+            assert page.locator(".model-meta-ribbon").is_visible()
+            page.evaluate("""() => {
+                const baseEv = db.events.find(
+                    e => e.vendor === "google" && e.model_id === "gemini-4-carbon" && e.component === "input"
+                );
+                if (!baseEv) return;
+                const common = {
+                    vendor: baseEv.vendor,
+                    model_id: baseEv.model_id,
+                    component: baseEv.component,
+                    service_tier: baseEv.service_tier,
+                    unit: baseEv.unit,
+                    region: baseEv.region,
+                    condition: baseEv.condition,
+                    old_evidence: baseEv.new_evidence,
+                    new_evidence: baseEv.new_evidence,
+                    run_id: baseEv.run_id,
+                };
+                db.events = [
+                    {
+                        ...common,
+                        event_id: "syn-sched",
+                        event: "scheduled",
+                        detected_at: "2026-12-21T04:00:00Z",
+                        vendor_effective_date: "2027-01-15",
+                        old_amount_usd: 1.5,
+                        new_amount_usd: 1.8,
+                        change_pct: 20,
+                    },
+                    {
+                        ...common,
+                        event_id: "syn-dec",
+                        event: "decrease",
+                        detected_at: "2026-12-20T04:00:00Z",
+                        old_amount_usd: 2.0,
+                        new_amount_usd: 1.5,
+                        change_pct: -25,
+                    },
+                    {
+                        ...common,
+                        event_id: "syn-inc",
+                        event: "increase",
+                        detected_at: "2026-12-19T04:00:00Z",
+                        old_amount_usd: 1.25,
+                        new_amount_usd: 2.0,
+                        change_pct: 60,
+                    },
+                    {
+                        ...baseEv,
+                        event_id: "syn-add",
+                        event: "added",
+                        detected_at: "2026-12-18T04:00:00Z",
+                        old_amount_usd: null,
+                        new_amount_usd: 1.25,
+                        change_pct: null,
+                    },
+                ];
+                render();
+            }""")
+            assert page.locator("svg.plot .plot-grid").count() >= 2
+            assert page.locator(".chart-legend").is_visible()
+            assert (
+                page.locator("svg.plot .plot-line-scheduled, svg.plot .plot-point-scheduled").count()
+                >= 1
+            )
+            detail_hit = page.locator('svg.plot .plot-hit[tabindex="0"][data-tip]').first
+            detail_hit.scroll_into_view_if_needed()
+            detail_hit.focus()
+            assert page.locator("#tooltip").is_visible()
+            assert "$" in page.locator("#tooltip").inner_text()
+
+            # 4. D-04 Events chart: both Day-1 activity breakdown and Delta Lollipop mode.
+            page.reload()
+            page.wait_for_selector("table", timeout=5000)
+            page.locator('nav a[href="#events"]').click()
+            page.wait_for_selector("svg.plot-timeline", timeout=5000)
+            assert page.locator(".kpi-strip .kpi-cell").count() == 4
+            assert page.locator("svg.plot-timeline").is_visible()
+            day1_hit = page.locator('svg.plot-timeline .plot-hit[tabindex="0"][data-tip]').first
+            day1_hit.scroll_into_view_if_needed()
+            day1_hit.focus()
+            assert page.locator("#tooltip").is_visible()
+            assert len(page.locator("#tooltip").inner_text().strip()) > 3
+
+            # Switch to synthetic price deltas (increase +60%, decrease -25%, scheduled +15%).
+            page.evaluate("""() => {
+                const sample = db.events[0];
+                const baseDate = sample.detected_at.slice(0, 10);
+                db.events = [
+                    {
+                        ...sample,
+                        event_id: "ev-inc",
+                        event: "increase",
+                        detected_at: baseDate + "T03:00:00Z",
+                        old_amount_usd: 1.0,
+                        new_amount_usd: 1.6,
+                        change_pct: 60,
+                    },
+                    {
+                        ...sample,
+                        event_id: "ev-dec",
+                        event: "decrease",
+                        detected_at: baseDate + "T05:00:00Z",
+                        old_amount_usd: 2.0,
+                        new_amount_usd: 1.5,
+                        change_pct: -25,
+                    },
+                    {
+                        ...sample,
+                        event_id: "ev-sched",
+                        event: "scheduled",
+                        detected_at: baseDate + "T07:00:00Z",
+                        vendor_effective_date: "2027-02-01",
+                        old_amount_usd: 1.5,
+                        new_amount_usd: 1.725,
+                        change_pct: 15,
+                    },
+                ];
+                render();
+            }""")
+            assert page.locator("svg.plot-timeline").is_visible()
+            assert page.locator("svg.plot-timeline .plot-threshold").count() >= 1
+            delta_hits = page.locator('svg.plot-timeline .plot-hit[tabindex="0"][data-tip]')
+            assert delta_hits.count() >= 3
+            tips = []
+            for idx in range(min(delta_hits.count(), 4)):
+                hit = delta_hits.nth(idx)
+                hit.scroll_into_view_if_needed()
+                hit.focus()
+                assert page.locator("#tooltip").is_visible()
+                tips.append(page.locator("#tooltip").inner_text())
+            combined_tips = "\n".join(tips)
+            assert "60" in combined_tips and "-25" in combined_tips
+
+            # 5. prefers-reduced-motion + light/dark + desktop/mobile zero horizontal overflow.
+            page.emulate_media(reduced_motion="reduce")
+            theme = page.locator("#theme")
+            switch_theme = theme.locator("summary")
+            for mode_name, expected_theme in (("ธีมสว่าง", "light"), ("ธีมมืด", "dark")):
+                switch_theme.click()
+                theme.get_by_role("button", name=mode_name).click()
+                assert page.locator("html").get_attribute("data-theme") == expected_theme
+                for vp in ({"width": 1400, "height": 920}, {"width": 390, "height": 844}):
+                    page.set_viewport_size(vp)
+                    for tab in ("home", "models", "events", "changes", "runs"):
+                        page.locator(f'nav a[href="#{tab}"]').click()
+                        page.wait_for_selector("#view > *", timeout=5000)
+                        assert page.evaluate(
+                            "() => document.documentElement.scrollWidth <= window.innerWidth"
+                        ), f"Overflow on #{tab} in {expected_theme} at {vp}"
+
+            assert not page_errors, page_errors
+            assert not console_errors, console_errors
+            browser.close()
+    finally:
+        catalog_gate.set()
         server.should_exit = True
         thread.join(timeout=5)

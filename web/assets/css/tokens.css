@@ -1,113 +1,211 @@
 :root {
   color-scheme: light;
-  --ink: #192f32;
-  --ink-strong: #153932;
-  --green: #116356;
-  --green-hover: #094e41;
-  --on-accent: #fff;
-  --accent-fill: var(--green);
-  --green-dot: #269971;
-  --muted: #647774;
-  --line: #dce4e1;
-  --line-soft: #e8eeec;
-  --control-line: #cfdad6;
-  --bg: #f5f7f6;
-  --surface: #fff;
-  --surface-subtle: #f7faf8;
-  --surface-hover: #f5faf8;
-  --control-hover: #f0f6f3;
-  --nav-ink: #516464;
-  --nav-active-bg: #e6f2ed;
-  --nav-active-ink: #0d6556;
-  --th-ink: #4e6560;
-  --info-bg: #e7f1fe;
-  --info-ink: #24588f;
-  --ok-bg: #e6f4ed;
-  --ok-ink: #157059;
-  --warning-bg: #fff5dc;
-  --warning-ink: #895400;
-  --danger-bg: #ffece9;
-  --danger-ink: #a33f30;
-  --up-ink: #a1472f;
-  --down-ink: #127761;
-  --ref-ink: #195c58;
-  --ref-line: #9bb7af;
-  --raw-ink: #617f76;
-  --tip-bg: #163734;
-  --tip-ink: #fff;
-  --chart-axis: #ccdcd8;
-  --chart-line: #177864;
-  --chart-point: #116356;
-  --chart-text: #58716a;
-  --focus-ring: #0d6556;
-  --card-border-hover: #6ba79c;
-  --shadow-card: 0 2px 2px #293b321d;
-  --shadow-pin: 2px 0 2px #16282509;
-  --shadow-tip: 0 6px 25px #15382930;
+
+  /* Surfaces — Archival Paper */
+  --surface-canvas: #f4f2ec;
+  --surface-sheet: #fcfbf8;
+  --surface-rail: #eceae2;
+  --surface-subtle: #f2f0e8;
+  --surface-hover: #eae8df;
+  --surface-control: #fcfbf8;
+  --surface-control-hover: #eceae2;
+  --surface-popover: #fcfbf8;
+  --surface-tooltip: #162321;
+  --surface-skeleton-base: #e6e3da;
+  --surface-skeleton-shine: #f3f1ea;
+
+  /* Ink */
+  --ink-primary: #172221;
+  --ink-strong: #0e1a18;
+  --ink-secondary: #3f504d;
+  --ink-muted: #5b6b68;
+  --ink-on-accent: #ffffff;
+  --ink-tooltip: #f7f6f2;
+  --ink-link: #0e5a4e;
+  --ink-raw: #5b736c;
+
+  /* Hairline Borders */
+  --border-subtle: #e4e0d5;
+  --border-default: #d5d0c3;
+  --border-strong: #b8b2a2;
+  --border-control: #c7c2b4;
+  --border-focus: #116356;
+  --border-ref: #8cb0a6;
+
+  /* Primary Accent — Mineral Pine Ink (#116356 preserved for theme.js & tests) */
+  --accent-fill: #116356;
+  --accent-hover: #0b4b41;
+  --accent-ink: #0f594d;
+  --accent-soft: #e3efea;
+  --accent-dot: #1e8a68;
+  --on-accent: #ffffff;
+
+  /* Semantic Tones (WCAG AA/AAA) */
+  --tone-ok-ink: #116e57;
+  --tone-ok-bg: #e4f2ec;
+  --tone-info-ink: #1d568c;
+  --tone-info-bg: #e6f0fa;
+  --tone-warning-ink: #8c5300;
+  --tone-warning-bg: #faf0d7;
+  --tone-danger-ink: #a63d2f;
+  --tone-danger-bg: #fceae7;
+  --tone-up-ink: #a63d2f;
+  --tone-up-bg: #fceae7;
+  --tone-down-ink: #116e57;
+  --tone-down-bg: #e4f2ec;
+
+  /* Charts */
+  --chart-axis: #c8c3b6;
+  --chart-grid: #e6e2d8;
+  --chart-line: #116356;
+  --chart-scheduled: #1d568c;
+  --chart-added: #116356;
+  --chart-increase: #a63d2f;
+  --chart-decrease: #116e57;
+  --chart-removed: #8c5300;
+  --chart-restored: #1d568c;
+  --chart-text: #556663;
+
+  /* Typography — Offline-Verified Editorial & Technical Stack */
+  --font-display: "Georgia", "Palatino Linotype", "Leelawadee UI", serif;
+  --font-sans: "Bahnschrift", "Leelawadee UI", "Nirmala UI", sans-serif;
+  --font-mono: "Ubuntu Sans Mono", "Consolas", "Lucida Console", monospace;
+  --text-2xs: 11px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 17px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+  --leading-tight: 1.25;
+  --leading-snug: 1.4;
+  --leading-normal: 1.55;
+
+  /* Spacing & Layout */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --sidebar-w: 220px;
+
+  /* Sharp Technical Radii */
+  --radius-none: 0;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-pill: 999px;
+
+  /* Motion */
+  --dur-instant: 80ms;
+  --dur-fast: 140ms;
+  --dur-normal: 220ms;
+  --dur-shimmer: 1.4s;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Layers & Overlays (NO card shadows — flat ledger) */
   --z-sticky-col: 1;
   --z-sticky-head: 2;
   --z-sticky-corner: 3;
-  --z-popover: 5;
-  --z-tooltip: 12;
-  --z-skip: 20;
+  --z-popover: 10;
+  --z-tooltip: 20;
+  --z-skip: 30;
+  --shadow-pin: 1px 0 0 var(--border-default);
+  --shadow-popover: 0 8px 24px -6px rgb(14 26 24 / 0.14);
+  --shadow-tooltip: 0 8px 22px -6px rgb(14 26 24 / 0.28);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ink: #e3eee9;
-  --ink-strong: #f0f8f4;
-  --green: #86d9bc;
-  --green-hover: #a5ead2;
-  --on-accent: #112c24;
-  --green-dot: #65c99e;
-  --muted: #a6bbb3;
-  --line: #293331;
-  --line-soft: #1e2826;
-  --control-line: #34413e;
-  --bg: #080c0d;
-  --surface: #101617;
-  --surface-subtle: #141c1d;
-  --surface-hover: #182323;
-  --control-hover: #202e2c;
-  --nav-ink: #b6c9c1;
-  --nav-active-bg: #192e27;
-  --nav-active-ink: #abecd4;
-  --th-ink: #bacfc5;
-  --info-bg: #172635;
-  --info-ink: #9dcdff;
-  --ok-bg: #15291f;
-  --ok-ink: #8cddbc;
-  --warning-bg: #352611;
-  --warning-ink: #f5ce81;
-  --danger-bg: #351d20;
-  --danger-ink: #ffb3a9;
-  --up-ink: #ffae97;
-  --down-ink: #8cddbc;
-  --ref-ink: #9bddc9;
-  --ref-line: #678f80;
-  --raw-ink: #a7c7b9;
-  --tip-bg: #1b2a27;
-  --tip-ink: #f2faf6;
-  --chart-axis: #354845;
+
+  /* Surfaces — Deep Slate-Charcoal */
+  --surface-canvas: #0c1111;
+  --surface-sheet: #121818;
+  --surface-rail: #161e1e;
+  --surface-subtle: #172020;
+  --surface-hover: #1c2726;
+  --surface-control: #141c1c;
+  --surface-control-hover: #1e2a29;
+  --surface-popover: #161f1f;
+  --surface-tooltip: #1d2c2a;
+  --surface-skeleton-base: #1b2424;
+  --surface-skeleton-shine: #253232;
+
+  /* Ink */
+  --ink-primary: #e4ece9;
+  --ink-strong: #f3f8f6;
+  --ink-secondary: #b8c7c1;
+  --ink-muted: #96aba4;
+  --ink-on-accent: #ffffff;
+  --ink-tooltip: #f1f7f4;
+  --ink-link: #82d8bb;
+  --ink-raw: #9ab9ae;
+
+  /* Hairline Borders */
+  --border-subtle: #1f2928;
+  --border-default: #2b3836;
+  --border-strong: #3f504d;
+  --border-control: #364644;
+  --border-focus: #82d8bb;
+  --border-ref: #5a8577;
+
+  /* Accent (#116356 preserved as default fill for theme.js & tests) */
+  --accent-fill: #116356;
+  --accent-hover: #167a6a;
+  --accent-ink: #82d8bb;
+  --accent-soft: #152a25;
+  --accent-dot: #5ac69b;
+  --on-accent: #ffffff;
+
+  /* Semantic Tones (WCAG AA/AAA) */
+  --tone-ok-ink: #6fd1ae;
+  --tone-ok-bg: #132820;
+  --tone-info-ink: #89c2f7;
+  --tone-info-bg: #152536;
+  --tone-warning-ink: #f0c36d;
+  --tone-warning-bg: #30240e;
+  --tone-danger-ink: #f29b8e;
+  --tone-danger-bg: #331b1c;
+  --tone-up-ink: #f08a78;
+  --tone-up-bg: #331b1c;
+  --tone-down-ink: #6fd1ae;
+  --tone-down-bg: #132820;
+
+  /* Charts */
+  --chart-axis: #384846;
+  --chart-grid: #222e2d;
   --chart-line: #7ad4b5;
-  --chart-point: #a6e9d3;
-  --chart-text: #b2c9bd;
-  --focus-ring: #a6e9d3;
-  --card-border-hover: #609986;
-  --shadow-card: 0 2px 3px #08100c4f;
-  --shadow-pin: 2px 0 2px #08100c40;
-  --shadow-tip: 0 6px 25px #08100c80;
+  --chart-scheduled: #89c2f7;
+  --chart-added: #7ad4b5;
+  --chart-increase: #f08a78;
+  --chart-decrease: #6fd1ae;
+  --chart-removed: #f0c36d;
+  --chart-restored: #89c2f7;
+  --chart-text: #9eb3ac;
+
+  /* Overlays */
+  --shadow-pin: 1px 0 0 var(--border-default);
+  --shadow-popover: 0 10px 28px -6px rgb(0 0 0 / 0.55);
+  --shadow-tooltip: 0 10px 28px -6px rgb(0 0 0 / 0.65);
 }
 
 :root[data-custom-accent] {
   --accent-fill: var(--user-accent);
   --on-accent: var(--user-accent-ink);
-  --green: color-mix(in srgb, var(--user-accent) 25%, var(--ink-strong));
-  --focus-ring: var(--green);
-  --nav-active-bg: color-mix(in srgb, var(--user-accent) 14%, var(--surface));
-  --nav-active-ink: var(--green);
+  --ink-on-accent: var(--user-accent-ink);
+  --accent-ink: color-mix(in srgb, var(--user-accent) 42%, var(--ink-strong));
+  --accent-hover: color-mix(in srgb, var(--user-accent) 84%, var(--ink-strong));
+  --accent-soft: color-mix(in srgb, var(--user-accent) 13%, var(--surface-sheet));
+  --border-focus: var(--accent-ink);
+  --ink-link: var(--accent-ink);
 }
 
 :root[data-theme="dark"][data-custom-accent] {
-  --green: color-mix(in srgb, var(--user-accent) 35%, var(--ink-strong));
+  --accent-ink: color-mix(in srgb, var(--user-accent) 48%, var(--ink-strong));
+  --accent-hover: color-mix(in srgb, var(--user-accent) 84%, #ffffff);
+  --accent-soft: color-mix(in srgb, var(--user-accent) 18%, var(--surface-sheet));
 }

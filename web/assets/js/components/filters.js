@@ -33,11 +33,11 @@ export function renderFilterBar(extra = "", dates = false, { filters = {}, vendo
     ? ["from", "to"]
         .map(
           (k, i) =>
-            `<label>${i ? "ถึง" : "ตั้งแต่"} <input type="date" data-filter="${k}" value="${esc(filters[k] || "")}"></label>`,
+            `<label><span>${i ? "ถึง" : "ตั้งแต่"}</span><input type="date" data-filter="${k}" value="${esc(filters[k] || "")}"></label>`,
         )
         .join("")
     : "";
-  return `<div class="filters">${renderSelect("vendor", "ทุกผู้ให้บริการ", Object.keys(vendors), { filters, vendors })}${extra}${period}</div>`;
+  return `<div class="filters" role="search" aria-label="ตัวกรองข้อมูล">${renderSelect("vendor", "ทุกผู้ให้บริการ", Object.keys(vendors), { filters, vendors })}${extra}${period}</div>`;
 }
 
 export function matchesFilters(item, keys, dateField, filters = {}) {
