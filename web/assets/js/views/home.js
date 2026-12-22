@@ -12,7 +12,9 @@ import {
 import { icon } from "../icons.js";
 
 const WINDOW_DAYS = 30;
+const NEW_MODEL_DAYS = 7;
 const INSIGHTS = [
+  ["new", `โมเดลใหม่ ${NEW_MODEL_DAYS} วันล่าสุด`, ({ isNew }) => isNew],
   ["soon", "ยุติบริการภายใน 30 วัน", ({ days }) => days >= 0 && days <= WINDOW_DAYS],
   [
     "watch",
@@ -101,7 +103,19 @@ function renderReplacements(model, ctx) {
 export function renderOverviewResults(state, ctx) {
   const { catalog, filters, pageIdx } = state;
   const q = (filters.q || "").trim().toLowerCase();
-  const today = Date.parse(toThaiYmd(ctx.nowMs));
+  const day = toThaiYmd(ctx.nowMs);
+  const today = Date.parse(day);
+  const runKey = ({ vendor, run_id }) => `${vendor}/${run_id}`;
+  const firstNewDay = toThaiYmd(ctx.nowMs - (NEW_MODEL_DAYS - 1) * DAY_MS);
+  const recentRuns = new Set(catalog.runs
+    .filter((run) => {
+      const finishedDay = toThaiYmd(run.finished || run.started);
+      return run.status === "success" && finishedDay >= firstNewDay && finishedDay <= day;
+    })
+    .map(runKey));
+  const newModels = new Set(catalog.changes
+    .filter((change) => change.change === "new_model" && recentRuns.has(runKey(change)))
+    .map(refKey));
   const entries = catalog.models
     .filter(
       (model) =>
@@ -109,7 +123,11 @@ export function renderOverviewResults(state, ctx) {
         (!filters.lifecycle || filters.lifecycle === (model.lifecycle || "unknown")) &&
         `${model.model_id || ""} ${model.display_name || ""}`.toLowerCase().includes(q),
     )
-    .map((model) => ({ model, days: daysUntilShutdown(model.confirmed_shutdown_date, today) }));
+    .map((model) => ({
+      model,
+      isNew: newModels.has(refKey(model)),
+      days: daysUntilShutdown(model.confirmed_shutdown_date, today),
+    }));
 
   const selected = INSIGHTS.find(([key]) => key === filters.insight);
   const active = selected ? entries.filter(selected[2]) : [...entries];
@@ -162,7 +180,7 @@ export function renderOverviewResults(state, ctx) {
     <button type="button" data-action="overview-page" data-key="next" ${index < lastPage ? "" : "disabled"}><span>ถัดไป</span>${icon("chevron-right", { size: 14 })}</button>
   </div>`
       : "";
-  return `<div class="overview-insights" aria-label="สรุปกำหนดยุติบริการ">${summary}</div>
+  return `<div class="overview-insights" aria-label="โมเดลใหม่และกำหนดยุติบริการ">${summary}</div>
     <div class="panel overview-list">${table}${pages}</div>`;
 }
 

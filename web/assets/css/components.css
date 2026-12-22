@@ -210,7 +210,7 @@ button.kpi-cell:hover {
 
 .overview-insights {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1px;
   background: var(--border-default);
   border: 1px solid var(--border-default);

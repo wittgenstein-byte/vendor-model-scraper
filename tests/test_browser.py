@@ -394,6 +394,22 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 const shutdown = (value) => ({status: "ok", precision: "day", value});
                 db.vendors.xai.last = null;
                 db.runs = db.runs.filter(run => run.vendor !== "xai");
+                const recent = "2026-12-31T17:15:00Z";
+                const firstDay = "2026-12-25T17:00:00Z";
+                const tooOld = "2026-12-25T16:59:00Z";
+                db.runs.push(
+                    {vendor: "google", run_id: "together", status: "success", finished: recent},
+                    {vendor: "openai", run_id: "together", status: "success", finished: firstDay},
+                    {vendor: "openai", run_id: "too-old", status: "success", finished: tooOld},
+                );
+                const added = (vendor, model_id) =>
+                    ({vendor, model_id, run_id: "together", change: "new_model"});
+                db.changes = [
+                    added("google", "shared-id"),
+                    added("google", "shared-id"),
+                    added("openai", "shared-id"),
+                    { ...added("openai", "successor"), run_id: "too-old" },
+                ];
                 db.models = [
                     {...google, model_id: "shared-id", display_name: "Google test model",
                      lifecycle: "deprecated", earliest_shutdown_date: null,
@@ -409,6 +425,18 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 ];
                 render();
             }""")
+            new_models = page.locator('[data-key="new"]')
+            assert new_models.locator("strong").inner_text() == "2"
+            new_models.click()
+            assert new_models.get_attribute("aria-pressed") == "true"
+            assert page.locator(".overview-table tbody tr").count() == 2
+            assert "Google test model" in page.locator(".overview-table tbody").inner_text()
+            vendor_filter.select_option("openai")
+            assert new_models.locator("strong").inner_text() == "1"
+            assert "OpenAI test model" in page.locator(".overview-table tbody").inner_text()
+            assert "OpenAI successor" not in page.locator(".overview-table tbody").inner_text()
+            vendor_filter.select_option("")
+            new_models.click()
             soon = page.locator('[data-key="soon"]')
             watch = page.locator('[data-key="watch"]')
             assert configs["xai"]["display_name"] in page.locator("#alert").inner_text()
