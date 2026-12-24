@@ -11,7 +11,7 @@ export function createCatalogApi(fetchFn = (...args) => fetch(...args)) {
     async fetchCatalog({ signal } = {}) {
       let res;
       try {
-        res = await fetchFn("/catalog", signal ? { signal } : undefined);
+        res = await fetchFn("./catalog", signal ? { signal } : undefined);
       } catch (err) {
         if (err?.name === "AbortError") throw err;
         throw new ApiError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้", { cause: err });
@@ -38,14 +38,14 @@ export function createCatalogApi(fetchFn = (...args) => fetch(...args)) {
         model_id: modelRef.slice(slash + 1),
       });
       if (byRound) query.set("by_round", "true");
-      const res = await fetchFn(`/price-history?${query}`, { signal });
+      const res = await fetchFn(`./price-history?${query}`, { signal });
       if (!res.ok) throw new ApiError("อ่านประวัติราคาไม่สำเร็จ", { status: res.status });
       return res.json();
     },
 
     async fetchPriceCandidates(refs, signal) {
       const query = new URLSearchParams(refs.map(ref => ["ref", ref]));
-      const res = await fetchFn(`/price-candidates?${query}`, { signal });
+      const res = await fetchFn(`./price-candidates?${query}`, { signal });
       if (!res.ok) throw new ApiError("อ่านรายชื่อโมเดลที่เทียบได้ไม่สำเร็จ", { status: res.status });
       return res.json();
     },
@@ -54,7 +54,7 @@ export function createCatalogApi(fetchFn = (...args) => fetch(...args)) {
       const qs = vendor ? `?vendor=${encodeURIComponent(vendor)}` : "";
       let res;
       try {
-        res = await fetchFn(`/run${qs}`, {
+        res = await fetchFn(`./run${qs}`, {
           method: "POST",
           headers: { "X-Local-Run": "1" },
         });

@@ -28,6 +28,10 @@ def test_github_bundle_compose():
     assert service.pop("pull_policy") == "never"
     original = yaml.safe_load((BUNDLE.parent / "compose.yaml").read_text())
     assert compose["volumes"] == original["volumes"]
+    health_command = service["healthcheck"]["test"]
+    assert health_command[-1] == "${VMS_HEALTH_PATH:-/healthz}"
+    assert original["services"]["dashboard"]["healthcheck"]["test"][-1] == "/vms/healthz"
+    health_command[-1] = "/vms/healthz"
     assert service == original["services"]["dashboard"]
     settings = dict(
         line.split("=", 1)
@@ -37,3 +41,4 @@ def test_github_bundle_compose():
     assert settings["VMS_IMAGE"] == "vendor-model-scraper:0.1.0-c6b9bc8-github"
     assert settings["VMS_SCHEDULE"] == "false"
     assert settings["VMS_VOLUME"] == "vms-catalog"
+    assert settings["VMS_HEALTH_PATH"] == "/healthz"

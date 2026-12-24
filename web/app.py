@@ -9,8 +9,8 @@ from datetime import datetime, timedelta, timezone
 from tempfile import TemporaryFile
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -19,10 +19,16 @@ from core.app import Busy, database, exclusive, recover_interrupted, run
 from core.history import error_counts, latest, price_history_blocked
 from core.links import model_index, resolve_vendor_links, validate_catalog_page
 from core.models import active, identity
-from core.settings import snapshot_days, validate_clock
+from core.settings import (
+    LOCAL_DASHBOARD_HOSTS,
+    dashboard_origin,
+    snapshot_days,
+    validate_clock,
+)
 from core.sources import ROOT, trusted, vendors
 
 LOGGER = logging.getLogger(__name__)
+DASHBOARD_PREFIX = "/vms"
 
 
 def sanitize_source_urls(value, config):
@@ -132,6 +138,10 @@ def daily_price_checks(db, vendor):
 def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
     validate_clock(clock)
     snapshot_days()
+    public_origin = dashboard_origin()
+    allowed_hosts = list(LOCAL_DASHBOARD_HOSTS)
+    if public_origin:
+        allowed_hosts.append(public_origin.hostname)
     configs = vendors() if configs is None else configs
     # The directory is display-only. Only configs can be passed to run().
     directory = {
@@ -202,11 +212,14 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
             if worker_thread:
                 await to_thread(worker_thread.join)
 
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    app.add_middleware(
-        TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"]
+    app = FastAPI(
+        docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan, redirect_slashes=False
     )
-    app.mount("/assets", StaticFiles(directory=ROOT / "web" / "assets"), name="assets")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
+    app.mount(
+        f"{DASHBOARD_PREFIX}/assets", StaticFiles(directory=ROOT / "web" / "assets"), name="assets"
+    )
+    dashboard = APIRouter(prefix=DASHBOARD_PREFIX)
 
     @app.middleware("http")
     async def security(request, call_next):
@@ -219,17 +232,32 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
         response.headers["Cache-Control"] = "no-store"
         return response
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.get("/")
+    @app.get(DASHBOARD_PREFIX)
+    def dashboard_redirect(request: Request):
+        location = f"{DASHBOARD_PREFIX}/"
+        if request.url.query:
+            location += f"?{request.url.query}"
+        return RedirectResponse(location, status_code=308)
+
+    @dashboard.get("/", response_class=HTMLResponse)
     def home(request: Request):
         return templates.TemplateResponse(
             request=request, name="index.html", context={"demo": demo, "clock": clock}
         )
 
-    @app.post("/run")
+    @dashboard.post("/run")
     def manual(request: Request, vendor: str | None = None):
-        if request.headers.get("x-local-run") != "1" or request.headers.get(
-            "origin"
-        ) != str(request.base_url).rstrip("/"):
+        origin = request.headers.get("origin")
+        if request.headers.get("x-local-run") != "1" or not origin:
+            raise HTTPException(403)
+        if request.url.hostname in LOCAL_DASHBOARD_HOSTS:
+            expected_origin = f"{request.url.scheme}://{request.url.netloc}"
+        elif public_origin and request.headers.get("host") == public_origin.netloc:
+            expected_origin = public_origin.geturl()
+        else:
+            raise HTTPException(403)
+        if origin != expected_origin:
             raise HTTPException(403)
         if vendor and vendor not in configs:
             raise HTTPException(404)
@@ -237,7 +265,7 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
             raise HTTPException(409)
         return {"started": True}
 
-    @app.get("/healthz")
+    @dashboard.get("/healthz")
     def health():
         try:
             uri = (root / "catalog.sqlite").resolve().as_uri() + "?mode=ro"
@@ -247,7 +275,7 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
             return JSONResponse({"status": "unavailable"}, status_code=503)
         return {"status": "ok"}
 
-    @app.get("/price-history")
+    @dashboard.get("/price-history")
     def price_history(vendor: str, model_id: str, by_round: bool = False):
         if vendor not in configs:
             raise HTTPException(404)
@@ -300,7 +328,7 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
         sanitize_source_urls(payload, configs[vendor])
         return payload
 
-    @app.get("/price-candidates")
+    @dashboard.get("/price-candidates")
     def price_candidates(ref: Annotated[list[str], Query()]):
         selected = set(ref)
         common = None
@@ -334,7 +362,7 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
                         counts[candidate] += 1
         return {"counts": counts}
 
-    @app.get("/catalog")
+    @dashboard.get("/catalog")
     def catalog():
         payload = {
             "directory": directory,
@@ -412,4 +440,5 @@ def create_app(root, demo=False, clock="06:00", configs=None, schedule=True):
         # The catalog already consists entirely of JSON values from SQLite and YAML.
         return JSONResponse(payload)
 
+    app.include_router(dashboard)
     return app

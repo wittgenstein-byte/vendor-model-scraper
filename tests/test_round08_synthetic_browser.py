@@ -110,7 +110,7 @@ def test_round08_modes_and_price_basis_in_dashboard(tmp_path):
             return list(csv.DictReader(io.StringIO(path.read_text("utf-8-sig"))))
 
         page.route("**/*", serve)
-        page.goto(f"http://testserver/?view=1#models/{vendor}")
+        page.goto(f"http://testserver/vms/?view=1#models/{vendor}")
         model_row = page.locator("tbody tr").first
         model_row.wait_for()
         assert "$0.61 (non_thinking)" in model_row.inner_text()
@@ -142,7 +142,7 @@ def test_round08_modes_and_price_basis_in_dashboard(tmp_path):
         )
         page.screenshot(path=dest / "synthetic-D03.png")
 
-        page.goto(f"http://testserver/?view=4#events/{vendor}")
+        page.goto(f"http://testserver/vms/?view=4#events/{vendor}")
         changed = (
             page.locator("tr")
             .filter(has_text="New synthetic basis")

@@ -14,7 +14,7 @@ $options = @('-m','core',$mode,'--time',$Time,'--port',"$Port")
 if ($DataDirectory) { $options += @('--data',$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDirectory)) }
 Push-Location -LiteralPath $root
 try {
-    Write-Output "Dashboard http://127.0.0.1:$Port/"
+    Write-Output "Dashboard http://127.0.0.1:$Port/vms/"
     & $python @options
     if ($LASTEXITCODE -ne 0) { throw 'Dashboard stopped with an error.' }
 } finally {

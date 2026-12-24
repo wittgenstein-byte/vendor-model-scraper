@@ -15,12 +15,13 @@ services:
     environment:
       VMS_DATA: /var/lib/vms
       VMS_TIME: "${VMS_TIME:-06:00}"
+      VMS_PUBLIC_ORIGIN: "${VMS_PUBLIC_ORIGIN:-}"
       VMS_SCHEDULE: "${VMS_SCHEDULE:-false}"
       VMS_SNAPSHOT_DAYS: "${VMS_SNAPSHOT_DAYS:-365}"
     volumes:
       - catalog:/var/lib/vms
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys, urllib.request as u; p = int(sys.argv[1]); u.build_opener(u.ProxyHandler({})).open(f'http://127.0.0.1:{p}/healthz', timeout=3).close()", "${VMS_PORT:-8765}"]
+      test: ["CMD", "python", "-c", "import sys, urllib.request as u; u.build_opener(u.ProxyHandler({})).open(f'http://127.0.0.1:{int(sys.argv[1])}{sys.argv[2]}', timeout=3).close()", "${VMS_PORT:-8765}", "/vms/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

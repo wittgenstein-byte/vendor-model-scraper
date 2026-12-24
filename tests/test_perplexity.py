@@ -369,7 +369,7 @@ def test_perplexity_replay_all_models_specs_prices_and_provenance(tmp_path):
 
     # Dashboard catalog API integration smoke test.
     with TestClient(create_app(root, configs=configs, schedule=False)) as client:
-        data = client.get("/catalog").json()
+        data = client.get("/vms/catalog").json()
         assert "perplexity" in data["vendors"]
         assert len(data["models"]) == 32
 

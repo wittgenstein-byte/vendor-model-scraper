@@ -28,7 +28,7 @@ def test_candidates_require_one_shared_price_and_count_distinct_runs(tmp_path):
         db.commit()
     with TestClient(create_app(tmp_path, schedule=False)) as client:
         def candidates(*ids):
-            response = client.get("/price-candidates", params=[("ref", "google/" + i) for i in ids])
+            response = client.get("/vms/price-candidates", params=[("ref", "google/" + i) for i in ids])
             assert response.status_code == 200
             return response.json()["counts"]
 
@@ -47,9 +47,9 @@ def test_daily_prices_can_outlive_their_snapshot(tmp_path):
         db.commit()
     with TestClient(create_app(tmp_path, schedule=False)) as client:
         params = {"vendor": "google", "model_id": "older"}
-        history = client.get("/price-history", params=params).json()["series"]
+        history = client.get("/vms/price-history", params=params).json()["series"]
         assert history[0]["key"] == "input-key"
         assert history[0]["days"]["2026-12-23"]["amount_usd"] == "2"
-        assert client.get("/price-history", params={**params, "by_round": True}).json() == {
+        assert client.get("/vms/price-history", params={**params, "by_round": True}).json() == {
             "series": [],
         }

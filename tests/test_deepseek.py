@@ -175,7 +175,7 @@ def test_deepseek_replay_ac04_specs_prices_reasoning_and_provenance(tmp_path):
 
     # Verify FastAPI catalog endpoint serves DeepSeek models cleanly
     with TestClient(create_app(root, configs={"deepseek": cfg}, schedule=False)) as client:
-        payload = client.get("/catalog").json()
+        payload = client.get("/vms/catalog").json()
         assert "deepseek" in payload["vendors"]
         assert payload["vendors"]["deepseek"]["scope"] == {
             "tier": "standard",

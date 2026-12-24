@@ -95,7 +95,7 @@ def offline_google(tmp_path, monkeypatch):
         assert requests.index("https://deepmind.google/robots.txt") < requests.index(
             CARD
         )
-        payload = test_client.get("/catalog").json()
+        payload = test_client.get("/vms/catalog").json()
         model = next(m for m in payload["models"] if m["model_id"] == MID)
         return result["run_id"], model, payload
 
@@ -227,9 +227,9 @@ def test_cutoff_recovery_dashboard(tmp_path, offline_google):
 
                 try:
                     with page.expect_response(
-                        lambda response: response.url == base + "/catalog"
+                        lambda response: response.url == base + "/vms/catalog"
                     ) as fetched:
-                        page.goto(f"{base}/?step={i}#models/google")
+                        page.goto(f"{base}/vms/?step={i}#models/google")
                     response = fetched.value
                     assert response.ok
                     assert response.json()["vendors"]["google"]["last"]["run_id"] == rid

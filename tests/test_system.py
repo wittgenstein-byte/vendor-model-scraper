@@ -56,13 +56,13 @@ def test_disabled_vendors_excluded_from_all_entry_points(tmp_path):
 
     enabled = set(vendors())
     with TestClient(create_app(tmp_path, schedule=False)) as client:
-        catalog = client.get("/catalog").json()
+        catalog = client.get("/vms/catalog").json()
         for slug in set(catalog["directory"]) - enabled:
             assert catalog["directory"][slug]["mode"] in {"disabled", "reference_only"}
             with pytest.raises(ValueError, match="disabled"):
                 run(tmp_path, selected=slug, fixture=True)
             response = client.post(
-                f"/run?vendor={slug}",
+                f"/vms/run?vendor={slug}",
                 headers={"origin": "http://testserver", "x-local-run": "1"},
             )
             assert response.status_code == 404
@@ -303,11 +303,11 @@ def test_dashboard_manual_run_lock(tmp_path, monkeypatch):
         ) as client:
             headers = {"origin": base, "x-local-run": "1"}
             assert (
-                await client.post("/run?vendor=google", headers=headers)
+                await client.post("/vms/run?vendor=google", headers=headers)
             ).status_code == 200
             assert started.wait(2)
             assert (
-                await client.post("/run?vendor=google", headers=headers)
+                await client.post("/vms/run?vendor=google", headers=headers)
             ).status_code == 409
 
     try:
@@ -434,11 +434,11 @@ def test_isolation_and_extensibility(tmp_path, monkeypatch):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
         ) as client:
-            data = (await client.get("/catalog")).json()
+            data = (await client.get("/vms/catalog")).json()
             assert data["vendors"]["example-ai"]["last"]["status"] == "success"
-            spoof = await client.get("/catalog", headers={"Host": "external.invalid"})
+            spoof = await client.get("/vms/catalog", headers={"Host": "external.invalid"})
             assert spoof.status_code == 400
-            assert (await client.post("/run")).status_code == 403
+            assert (await client.post("/vms/run")).status_code == 403
             assert (await client.get("/raw/unknown")).status_code == 404
             assert all(e["event"] != "removed" for e in data["events"])
 

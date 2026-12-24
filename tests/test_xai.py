@@ -287,7 +287,7 @@ def test_xai_phase0_replay_specs_pricing_and_evidence(tmp_path):
     with TestClient(
         create_app(root, configs=enabled_xai_config(), schedule=False)
     ) as client:
-        catalog = client.get("/catalog").json()
+        catalog = client.get("/vms/catalog").json()
         assert "xai" in catalog["vendors"]
         assert catalog["vendors"]["xai"]["domains"] == ["docs.grok.com"]
         assert any(m["model_id"] == "grok-4.7" for m in catalog["models"])

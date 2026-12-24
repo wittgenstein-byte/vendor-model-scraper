@@ -41,7 +41,8 @@ def test_local_ui(tmp_path):
             page = browser.new_page(viewport={"width": 1400, "height": 920})
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
-            page.goto(base)
+            page.goto(base + "/")
+            assert page.url == base + "/vms/"
             page.wait_for_selector("table", timeout=7000)
             theme = page.locator("#theme")
             vendor_filter = page.locator('select[data-filter="vendor"]')
@@ -165,8 +166,8 @@ def test_local_ui(tmp_path):
                     assert page.locator("#tooltip").is_visible()
                     assert page.locator("a.ref").first.get_attribute("href").startswith("https://")
                     assert page.locator('a[href^="/raw/"]').count() == 0
-                    assert page.request.post(base + "/run").status == 403
-            page.goto(base + "/#models")
+                    assert page.request.post(base + "/vms/run").status == 403
+            page.goto(base + "/vms/#models")
             page.wait_for_selector("#query")
             page.fill("#query", "")
             page.locator('select[data-filter="vendor"]').select_option("")
@@ -230,7 +231,7 @@ def test_frontend_fault_isolation(tmp_path):
             page.on("pageerror", lambda exc: errors.append(str(exc)))
 
             # 1. Corrupt widget is isolated without crashing sibling panels or navigation.
-            page.goto(f"{base}/#detail/google%2Fgemini-4-carbon")
+            page.goto(f"{base}/vms/#detail/google%2Fgemini-4-carbon")
             page.wait_for_selector("table", timeout=7000)
             page.evaluate("""() => {
                 const m = db.models.find(item => item.model_id === "gemini-4-carbon");
@@ -257,12 +258,12 @@ def test_frontend_fault_isolation(tmp_path):
             }""")
 
             # 2. Malformed hash escape does not throw URIError.
-            page.goto(f"{base}/#detail/%E0%A4%A")
+            page.goto(f"{base}/vms/#detail/%E0%A4%A")
             page.wait_for_selector("#view", timeout=5000)
             assert "ไม่พบโมเดลนี้ในข้อมูลล่าสุด" in page.locator("#view").inner_text()
 
             # 3. Search input DOM node stays mounted and focused while filtering.
-            page.goto(f"{base}/#models")
+            page.goto(f"{base}/vms/#models")
             page.wait_for_selector("#query", timeout=5000)
             page.evaluate('() => { window.__queryEl = document.querySelector("#query"); }')
             page.locator("#query").click()
@@ -281,8 +282,8 @@ def test_frontend_fault_isolation(tmp_path):
                 "https://docs.perplexity.ai/docs/agent-api/models#:~:text=google%2Fgemini-4-carbon"
             )
 
-            # 4. Refresh button recovers cleanly when POST /run fails on the network.
-            page.route("**/run*", lambda route: route.abort())
+            # 4. Refresh button recovers cleanly when POST /vms/run fails on the network.
+            page.route("**/vms/run*", lambda route: route.abort())
             page.locator("#refresh").click()
             page.wait_for_selector("#alert .notice-error", timeout=5000)
             assert not page.locator("#refresh").is_disabled()
@@ -349,7 +350,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             )
 
             # 1. Overview: the catalog combines enabled vendors.
-            page.goto(base)
+            page.goto(base + "/vms/")
             page.wait_for_selector(".overview-table", timeout=7000)
             directory = page.locator(".provider-directory")
             assert not directory.evaluate("(el) => el.open")
@@ -364,7 +365,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 links = directory.locator(f'a[href^="https://{host}/"][target="_blank"]')
                 assert links.count() == 2
                 response = page.request.post(
-                    f"{base}/run?vendor={slug}",
+                    f"{base}/vms/run?vendor={slug}",
                     headers={"origin": base, "x-local-run": "1"},
                 )
                 assert response.status == 404
@@ -409,7 +410,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
             assert vendor_filter.input_value() == "google"
             assert page.locator('[data-filter="event"]').input_value() == "adjustments"
             assert page.locator("tbody tr").count() == 2
-            page.goto(base + "/#home")
+            page.goto(base + "/vms/#home")
             page.wait_for_selector(".overview-table")
             page.evaluate("""() => {
                 const google = db.models.find(m => m.vendor === "google");
@@ -556,7 +557,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 "#detail/perplexity/perplexity/sonar",
                 "#detail/perplexity%2Fperplexity%2Fsonar",
             ):
-                page.goto(f"{base}/{hash_path}")
+                page.goto(f"{base}/vms/{hash_path}")
                 page.wait_for_selector("table", timeout=5000)
                 body = page.locator("body").inner_text()
                 assert "perplexity/sonar" in body
@@ -566,7 +567,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 assert page.locator('a.ref:not([target="_blank"])').count() == 0
 
             # 4. D-03 Detail: DeepSeek (defaults, mode defaults, aliases, schedule, basis_evidence).
-            page.goto(f"{base}/#detail/deepseek/deepseek-v4-pro")
+            page.goto(f"{base}/vms/#detail/deepseek/deepseek-v4-pro")
             page.wait_for_selector("table", timeout=5000)
             ds_detail = page.locator("body").inner_text()
             assert "Max output (ค่าเริ่มต้น)" in ds_detail
@@ -598,7 +599,7 @@ def test_multivendor_ui_all_six_vendors(tmp_path):
                 )
 
             # 5. D-03 Detail: xAI Grok 4.7 (No text output limit link, US region, tools, basis_evidence).
-            page.goto(f"{base}/#detail/xai/grok-4.7")
+            page.goto(f"{base}/vms/#detail/xai/grok-4.7")
             page.wait_for_selector("table", timeout=5000)
             xai_detail = page.locator("body").inner_text()
             assert (
@@ -687,7 +688,7 @@ def test_redesign_invariants(tmp_path):
     async def gated_app(scope, receive, send):
         if (
             scope["type"] == "http"
-            and scope.get("path") == "/catalog"
+            and scope.get("path") == "/vms/catalog"
             and not catalog_gate.is_set()
         ):
             await asyncio.to_thread(catalog_gate.wait, 5.0)
@@ -722,8 +723,8 @@ def test_redesign_invariants(tmp_path):
                 else None,
             )
 
-            # 1. Zero-CLS skeleton renders before /catalog resolves with ZERO <table>/<tbody>.
-            page.goto(base, wait_until="domcontentloaded")
+            # 1. The skeleton renders before /vms/catalog resolves, without any table nodes.
+            page.goto(base + "/vms/", wait_until="domcontentloaded")
             skel = page.locator('#view .skeleton-shell[role="status"][aria-busy="true"]')
             skel.wait_for(state="visible", timeout=5000)
             assert page.locator("table").count() == 0
@@ -759,7 +760,7 @@ def test_redesign_invariants(tmp_path):
             assert len(page.locator("#tooltip").inner_text().strip()) > 3
 
             # 3. D-03 Daily prices, separate schedules and actual price changes.
-            page.goto(f"{base}/#detail/google%2Fgemini-4-carbon")
+            page.goto(f"{base}/vms/#detail/google%2Fgemini-4-carbon")
             page.wait_for_selector('table[aria-label="ราคาตามวันตรวจ"]', timeout=5000)
             assert page.locator(".model-meta-ribbon").is_visible()
             assert page.locator("svg.plot").count() == 0
@@ -802,7 +803,7 @@ def test_redesign_invariants(tmp_path):
                     },
                 )
 
-            history_route = "**/price-history?**"
+            history_route = "**/vms/price-history?**"
             page.route(history_route, compare_history)
             page.reload()
             page.wait_for_selector("svg.plot")
@@ -1045,7 +1046,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
 
             # Load all tabs and confirm zero outbound network requests before clicking a link.
             for tab in ("home", "models", "events", "changes", "runs"):
-                page.goto(f"{base}/#{tab}")
+                page.goto(f"{base}/vms/#{tab}")
                 selector = ".overview-table" if tab == "home" else "table.data-table"
                 page.wait_for_selector(selector, timeout=7000)
                 assert page.locator('a.ref:not([target="_blank"])').count() == 0
@@ -1054,7 +1055,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             assert external_hits == [], f"Unexpected outbound requests before click: {external_hits}"
 
             # D-01 shows only the vendor and local detail actions.
-            page.goto(f"{base}/#home")
+            page.goto(f"{base}/vms/#home")
             page.wait_for_selector(".overview-table", timeout=7000)
             page.locator("#query").fill("gpt-4.1")
             official = "https://developers.openai.com/api/docs/models/gpt-4.1"
@@ -1159,7 +1160,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             assert page.url.endswith("#home")
 
             # 2. D-02: column hiding preserves a.detail, whitespace click opens D-03, link/icon click stays on #models
-            page.goto(f"{base}/#models")
+            page.goto(f"{base}/vms/#models")
             page.wait_for_selector("table.data-table", timeout=5000)
             page.locator('select[data-filter="vendor"]').select_option("google")
             page.locator('[data-action="columns"]').click()
@@ -1214,7 +1215,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
                 assert row["source_url"] and row["fetched_at"]
 
             # 3. D-03: DeepSeek exposes a shared table, not a standalone page.
-            page.goto(f"{base}/#detail/deepseek%2Fdeepseek-v4-pro")
+            page.goto(f"{base}/vms/#detail/deepseek%2Fdeepseek-v4-pro")
             page.wait_for_selector(".model-meta-ribbon", timeout=5000)
             assert page.locator("#title a.model-page").count() == 0
             assert page.locator(".model-meta-ribbon a.model-page").count() == 0
@@ -1227,7 +1228,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             assert page.locator("#title a.raw").count() == 0
 
             # 4. D-03 on a model without page (Perplexity): shows secondary catalog link
-            page.goto(f"{base}/#detail/perplexity%2Fopenai%2Fgpt-5.5")
+            page.goto(f"{base}/vms/#detail/perplexity%2Fopenai%2Fgpt-5.5")
             page.wait_for_selector(".model-meta-ribbon", timeout=5000)
             assert page.locator("#title a.model-page").count() == 0
             assert page.locator("#title a.model-index").get_attribute("href") == (
@@ -1235,7 +1236,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             )
 
             # 5. D-04 comparison headers (no links nested inside remove buttons) & D-05 removed model
-            page.goto(f"{base}/#events")
+            page.goto(f"{base}/vms/#events")
             page.wait_for_selector("table.data-table", timeout=5000)
             picker = page.locator('select[data-filter="historyModel"]')
             picker.select_option("google/gemini-3-flash-preview")
@@ -1248,7 +1249,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             assert comp_table.locator("thead th a.detail").count() == 2
             assert comp_table.locator("thead th a.ref-action").count() == 2
 
-            page.goto(f"{base}/#changes")
+            page.goto(f"{base}/vms/#changes")
             page.wait_for_selector("table.data-table", timeout=5000)
             page.evaluate("""() => {
                 const sample = db.changes.find(c => c.vendor === "google");
@@ -1274,7 +1275,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
                 page.locator("#theme").get_by_role("button", name=mode_name).click()
                 page.set_viewport_size({"width": 390, "height": 844})
                 for tab in ("home", "models", "events", "changes", "runs"):
-                    page.goto(f"{base}/#{tab}")
+                    page.goto(f"{base}/vms/#{tab}")
                     page.wait_for_selector("#view > *", timeout=5000)
                     assert page.evaluate(
                         "() => document.documentElement.scrollWidth <= window.innerWidth"
@@ -1282,7 +1283,7 @@ def test_round10_model_page_links_clicks_security_and_csv(tmp_path):
             page.set_viewport_size({"width": 1400, "height": 920})
 
             # 7. 10-E Performance: 1,000 models render < 2.0s and 10,000-row CSV < 5.0s
-            page.goto(f"{base}/#models")
+            page.goto(f"{base}/vms/#models")
             page.wait_for_selector("#query", timeout=5000)
             render_ms = page.evaluate("""() => {
                 const base = db.models.find(m => m.vendor === "google" && m.model_page);

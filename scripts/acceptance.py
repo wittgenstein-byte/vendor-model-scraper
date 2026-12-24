@@ -639,7 +639,7 @@ def capture(root, out):
                 route.abort()
                 return
             path = request.url.removeprefix("http://testserver")
-            if path == "/catalog":
+            if path == "/vms/catalog":
                 route.fulfill(json=data)
             else:
                 response = client.get(path)
@@ -657,7 +657,7 @@ def capture(root, out):
             *((f"detail/{vendor}%2F{mid}", mid) for mid in targets if mid in available),
         ):
             # Reload each route so a previous view cannot satisfy the readiness check.
-            page.goto("http://testserver/?capture=" + image + "#" + view)
+            page.goto("http://testserver/vms/?capture=" + image + "#" + view)
             page.locator("#view tbody").first.wait_for()
             if view.startswith("detail/"):
                 page.locator("#view").get_by_text(image, exact=True).first.wait_for()

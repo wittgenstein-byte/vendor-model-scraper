@@ -23,10 +23,17 @@ docker compose config --quiet
 docker compose up -d --no-build --pull never --wait
 docker compose ps
 docker compose logs --tail 100 dashboard
-curl --fail http://127.0.0.1:8765/healthz
+curl --fail http://127.0.0.1:8765/vms/healthz
 ```
 
-เปิด `http://127.0.0.1:8765/` และ `/catalog` ตามพอร์ตที่เลือก volume ใหม่จะมีแค็ตตาล็อกว่าง เมื่อทีมตรวจสิทธิ์ในการเข้าถึงเอกสารของ vendor ที่เปิดใช้และการเชื่อมต่ออินเทอร์เน็ตแล้ว จึงเริ่มงาน manual หรือกำหนด `VMS_SCHEDULE=true` และรัน `up` อีกครั้ง ค่าเริ่มต้นของ Compose คือปิด scheduler เมื่อเปิด ค่าเวลาเริ่มต้นคือ 06:00 เวลาไทยและอาจชดเชยทันทีหลังเริ่ม ตรวจ Run ID และผลราย vendor ใน D-06
+เปิด `http://127.0.0.1:8765/vms/` และ `/vms/catalog` ตามพอร์ตที่เลือก volume ใหม่จะมีแค็ตตาล็อกว่าง เมื่อทีมตรวจสิทธิ์ในการเข้าถึงเอกสารของ vendor ที่เปิดใช้และการเชื่อมต่ออินเทอร์เน็ตแล้ว จึงเริ่มงาน manual หรือกำหนด `VMS_SCHEDULE=true` และรัน `up` อีกครั้ง ค่าเริ่มต้นของ Compose คือปิด scheduler เมื่อเปิด ค่าเวลาเริ่มต้นคือ 06:00 เวลาไทยและอาจชดเชยทันทีหลังเริ่ม ตรวจ Run ID และผลราย vendor ใน D-06
+
+## สำหรับ Nginx
+
+- ตั้ง `VMS_PUBLIC_ORIGIN` เป็น HTTPS origin ที่ผู้ใช้เปิดจริง เช่น `https://cons.askme.co.th` ใช้ชื่อโฮสต์ตัวพิมพ์เล็กและระบุพอร์ตเฉพาะเมื่อใช้พอร์ตอื่นนอกจาก 443 เว้นค่าว่างสำหรับการใช้เฉพาะในเครื่อง
+- ให้ Nginx เชื่อมต่อ upstream ที่ `http://127.0.0.1:8765` ตามพอร์ตที่กำหนด แอปฟังเฉพาะ loopback จึงต้องให้ Nginx เข้าถึง loopback เดียวกัน ส่ง `/vms/` และเส้นทางย่อยพร้อม query string ตามเดิม โดยใช้ `proxy_pass` แบบไม่มี URI สำหรับ `/vms` ให้ Nginx ส่งต่อให้แอปหรือ redirect ไป `/vms/` พร้อมเก็บ query string [คู่มือ Nginx](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass)
+- ส่ง `Host` ตาม authority ของ URL สาธารณะ เช่น `proxy_set_header Host $http_host` และส่ง `Origin` กับ `X-Local-Run` จากเบราว์เซอร์ตามเดิม `POST /vms/run` ตรวจ `Host` และ `Origin` กับ `VMS_PUBLIC_ORIGIN` โดยแอปใช้ค่าที่กำหนดนี้โดยตรง ตรวจว่าการควบคุมสิทธิ์ของ Nginx ครอบคลุมทุกเส้นทางใต้ `/vms/`
+- ตรวจผ่าน Nginx ว่าเปิดหน้า `/vms/` โหลด `/vms/assets/` อ่าน `/vms/catalog` และเริ่ม scrape ได้หลังผ่านการควบคุมสิทธิ์ สำหรับชุด `deploy/github` ที่ยังตรึง revision เดิม ให้ใช้ `VMS_HEALTH_PATH=/healthz` จนกว่าจะอัปเดต Dockerfile ให้ชี้ revision ที่รองรับ `/vms` แล้วเปลี่ยนเป็น `/vms/healthz`
 
 ## สำรองและกู้คืน
 

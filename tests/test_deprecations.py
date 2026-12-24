@@ -267,7 +267,7 @@ def test_dashboard_deprecation_links(tmp_path, run_notice):
             )
 
         page.route("http://localhost/**", serve)
-        page.goto(f"http://localhost/#detail/google%2F{MID}")
+        page.goto(f"http://localhost/vms/#detail/google%2F{MID}")
         earliest = page.get_by_role("row").filter(has_text="วันที่อาจปิดเร็วที่สุด").first
         confirmed = page.get_by_role("row").filter(has_text="วันปิดที่ยืนยันแล้ว").first
         replacements = page.get_by_role("row").filter(has_text="รุ่นทดแทน").first
@@ -298,7 +298,7 @@ def test_dashboard_deprecation_links(tmp_path, run_notice):
             ):
                     assert href.startswith("https://aistudio.google.com/")
 
-        page.goto("http://localhost/#changes")
+        page.goto("http://localhost/vms/#changes")
         change = page.get_by_role("row").filter(has_text="วันปิดที่ยืนยันแล้ว").first
         assert change.get_by_role("link", name="14 พ.ค. 2027").is_visible()
         assert change.get_by_role("link", name="16 พ.ค. 2027").is_visible()

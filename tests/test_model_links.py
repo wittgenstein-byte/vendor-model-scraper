@@ -65,7 +65,7 @@ def test_all_six_vendors_offline_fixture_resolution(tmp_path):
     cfgs = _all_six_configs()
     run(tmp_path, fixture=True, configs=cfgs)
     with TestClient(create_app(tmp_path, demo=True, configs=cfgs, schedule=False)) as client:
-        data = client.get("/catalog").json()
+        data = client.get("/vms/catalog").json()
 
     by_key = {(m["vendor"], m["model_id"]): m for m in data["models"]}
 
@@ -343,7 +343,7 @@ def test_legacy_snapshot_failed_latest_run_and_zero_mutation(tmp_path):
         db.commit()
 
     with TestClient(create_app(tmp_path, demo=True, configs=cfgs, schedule=False)) as client:
-        data = client.get("/catalog").json()
+        data = client.get("/vms/catalog").json()
     flash = next(m for m in data["models"] if m["model_id"] == "gemini-3-flash-preview")
     assert flash["model_page"]["url"] == "https://aistudio.google.com/docs/models/gemini-3-flash-preview"
     assert data["vendors"]["google"]["last"]["run_id"] == rid_ok
