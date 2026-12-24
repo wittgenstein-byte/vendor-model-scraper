@@ -43,7 +43,7 @@ def main():
                 run(root, fixture=True)
             uvicorn.run(
                 create_app(root, demo, args.time, schedule=schedule),
-                host="127.0.0.1",
+                host=os.getenv("VMS_BIND", "127.0.0.1"),
                 port=args.port,
                 access_log=False,
                 proxy_headers=False,

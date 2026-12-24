@@ -27,6 +27,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       VMS_DATA: /var/lib/vms
+      VMS_BIND: "${VMS_BIND:-127.0.0.1}"
       VMS_TIME: "${VMS_TIME:-06:00}"
       VMS_PUBLIC_ORIGIN: "${VMS_PUBLIC_ORIGIN:-}"
       VMS_SCHEDULE: "${VMS_SCHEDULE:-false}"
